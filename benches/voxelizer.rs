@@ -35,8 +35,9 @@ use std::{
 #[cfg(feature = "wgpu")]
 use common::adapter;
 use common::{
-    DEFAULT_BUCKETS, Impl, MAX_INTENSITY, Measurement, PARAMS, Scenario, cpus, fail, impl_names,
-    implementations, list, measure, number, workload,
+    DEFAULT_ENTRIES, DEFAULT_MAX_PROBE, Impl, MAX_INTENSITY, Measurement, PARAMS, Scenario,
+    check_hashmap_options, cpus, fail, impl_names, implementations, list, measure, number,
+    workload,
 };
 #[cfg(feature = "wgpu")]
 use r3v_voxelizer::WgpuAccelerated;
@@ -58,8 +59,10 @@ Lists are comma separated, defaults in brackets.
   --compress LIST   off, on [off,on]
   --frames N        timed frames per run [10]
   --warmup N        frames run before the timed ones [2]
-  --buckets N       hashmap buckets of wgpu, about 1 KiB of GPU memory each
-                    [131072]
+  --entries N       hashmap entries of wgpu, about 0.5 KiB of GPU memory each
+                    [262144]
+  --max-probe N     entries of wgpu tried per page before it is dropped, at
+                    most --entries [128]
   --csv PATH        also write the results to PATH
   --quick           smaller sweep: --points 1000,10000 --ranges 16,64
                     --frames 5 (other options override it)
@@ -100,7 +103,8 @@ struct Options {
     compress: Vec<bool>,
     frames: usize,
     warmup: usize,
-    buckets: u32,
+    entries: u32,
+    max_probe: u32,
     csv: Option<PathBuf>,
 }
 
@@ -131,7 +135,8 @@ impl Options {
             compress: vec![false, true],
             frames: if quick { 5 } else { 10 },
             warmup: 2,
-            buckets: DEFAULT_BUCKETS,
+            entries: DEFAULT_ENTRIES,
+            max_probe: DEFAULT_MAX_PROBE,
             csv: None,
         };
         let mut args = args.into_iter();
@@ -167,7 +172,8 @@ impl Options {
                 }
                 "--frames" => options.frames = number(&arg, &value()),
                 "--warmup" => options.warmup = number(&arg, &value()),
-                "--buckets" => options.buckets = number(&arg, &value()),
+                "--entries" => options.entries = number(&arg, &value()),
+                "--max-probe" => options.max_probe = number(&arg, &value()),
                 "--csv" => options.csv = Some(value().into()),
                 _ => fail(&format!("unknown option {arg}, see --help")),
             }
@@ -175,9 +181,7 @@ impl Options {
         if options.frames == 0 {
             fail("--frames must be at least 1");
         }
-        if options.buckets == 0 {
-            fail("--buckets must be at least 1");
-        }
+        check_hashmap_options(options.entries, options.max_probe);
         options
     }
 }
@@ -223,7 +227,7 @@ struct Row<'a> {
 const TABLE_HEADER: &str = "impl     scenario  points range compress  setup ms  median ms     \
                             p95 ms   Mpts/s  Msteps/s  changed  match";
 
-const CSV_HEADER: &str = "impl,threads,buckets,scenario,points,range,compress,frames,\
+const CSV_HEADER: &str = "impl,threads,entries,max_probe,scenario,points,range,compress,frames,\
     setup_ms,mean_ms,median_ms,p95_ms,min_ms,max_ms,mpoints_per_s,msteps_per_s,\
     changed_per_frame,matches";
 
@@ -274,10 +278,11 @@ impl Row<'_> {
             )
         });
         format!(
-            "{},{},{},{},{},{},{},{numbers},{}",
+            "{},{},{},{},{},{},{},{},{numbers},{}",
             self.imp.name,
             self.imp.threads.map_or(String::new(), |t| t.to_string()),
-            self.imp.buckets.map_or(String::new(), |b| b.to_string()),
+            self.imp.entries.map_or(String::new(), |e| e.to_string()),
+            self.imp.max_probe.map_or(String::new(), |p| p.to_string()),
             self.scenario.name(),
             self.points,
             self.range,
@@ -289,7 +294,12 @@ impl Row<'_> {
 
 fn main() {
     let options = Options::parse();
-    let impls = implementations(options.impls.as_deref(), &options.threads, options.buckets);
+    let impls = implementations(
+        options.impls.as_deref(),
+        &options.threads,
+        options.entries,
+        options.max_probe,
+    );
     if impls.is_empty() {
         println!(
             "no implementation to run, enable the single_threaded, multi_threaded or wgpu \
@@ -304,10 +314,11 @@ fn main() {
     println!("implementations: {}", labels.join(", "));
     #[cfg(feature = "wgpu")]
     if impls.iter().any(|imp| imp.name == "wgpu") {
-        let memory = WgpuAccelerated::memory_size(options.buckets) as f64 / (1 << 20) as f64;
+        let memory = WgpuAccelerated::memory_size(options.entries) as f64 / (1 << 20) as f64;
         println!(
-            "wgpu:            {} buckets ({memory:.0} MiB), adapter {}",
-            options.buckets,
+            "wgpu:            {} entries ({memory:.0} MiB), max probe {}, adapter {}",
+            options.entries,
+            options.max_probe,
             adapter()
         );
     }
@@ -410,7 +421,7 @@ fn main() {
     if mismatches != 0 {
         println!(
             "{mismatches} runs returned other voxels than their ref run (a wgpu hashmap too \
-             small for the workload drops voxels, see --buckets)"
+             small for the workload drops voxels, see --entries and --max-probe)"
         );
     }
     if panics != 0 {
