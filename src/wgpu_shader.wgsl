@@ -1,5 +1,7 @@
-// Number of hashmap buckets, set by the host when the pipelines are created
-override BUCKET_COUNT: u32;
+// Number of hashmap entries, set by the host when the pipelines are created
+override ENTRY_COUNT: u32;
+// How many entries are probed for a key, 1..=ENTRY_COUNT, set by the host
+override MAX_PROBE: u32;
 
 @group(0) @binding(0)
 var<uniform> params: Params;
@@ -14,7 +16,7 @@ var<storage, read_write> output: Output;
 // Entries a voxel of which got zeroed during the current call, removed by `remove_empty` when empty
 @group(0) @binding(4)
 var<storage, read_write> emptied: EntryList;
-// Sized by BUCKET_COUNT * BUCKET_SIZE, can't be one struct since only the last member can be runtime sized
+// Sized by ENTRY_COUNT, can't be one struct since only the last member can be runtime sized
 @group(1) @binding(0)
 var<storage, read_write> entries: array<Entry>;
 @group(1) @binding(1)
@@ -111,17 +113,13 @@ fn get_z_order(pos: vec3i) -> u32 {
 const BITS_FOR_ENTRY_VOXEL_COUNT: u32 = 2;
 const BITS_FOR_ENTRY_VOXEL_MASK: u32 = (1u << BITS_FOR_ENTRY_VOXEL_COUNT) - 1;
 const ENTRY_VOXEL_COUNT: u32 = 1u << (3 * BITS_FOR_ENTRY_VOXEL_COUNT);
-// Entries of a bucket are the first ones probed for its keys
-const BUCKET_SIZE: u32 = 2;
-// How many entries are probed for a key
-const MAX_PROBE: u32 = 128;
 
 // Returned instead of an entry index
 const NO_ENTRY: u32 = 0xFFFFFFFFu;
 
 @must_use
 fn entry_count() -> u32 {
-    return BUCKET_COUNT * BUCKET_SIZE;
+    return ENTRY_COUNT;
 }
 
 alias StoredValue = u32;
@@ -164,18 +162,18 @@ const P2: u32 = 19349669;
 const P3: u32 = 83492791;
 @must_use
 fn hash(pos: vec3u) -> u32 {
-    return ((pos.x * P1) ^ (pos.y * P2) ^ (pos.z * P3)) % BUCKET_COUNT;
+    return ((pos.x * P1) ^ (pos.y * P2) ^ (pos.z * P3)) % ENTRY_COUNT;
 }
 
 @must_use
 fn probe_count() -> u32 {
-    return min(MAX_PROBE, entry_count());
+    return MAX_PROBE;
 }
 
-// Entry probed in the `probe`-th step for keys of `bucket`
+// Entry probed in the `probe`-th step for keys hashed to `start`
 @must_use
-fn probed_entry(bucket: u32, probe: u32) -> u32 {
-    return (bucket * BUCKET_SIZE + probe) % entry_count();
+fn probed_entry(start: u32, probe: u32) -> u32 {
+    return (start + probe) % entry_count();
 }
 
 // Writes `value` to the key word unless it is already set
@@ -209,9 +207,9 @@ fn claim_key_word(entry: u32, word: u32, value: u32) -> u32 {
 fn find_or_insert(pos: vec3i) -> u32 {
     let hashable_pos = get_hashable_pos(pos);
     let key = hashable_pos | vec3u(KEY_SET);
-    let bucket = hash(hashable_pos);
+    let start = hash(hashable_pos);
     for (var probe = 0u; probe < probe_count(); probe++) {
-        let entry = probed_entry(bucket, probe);
+        let entry = probed_entry(start, probe);
         // Not a single condition, so the order of claims does not depend on short-circuiting
         if claim_key_word(entry, 0, key.x) != key.x {
             continue;
@@ -234,9 +232,9 @@ fn find_or_insert(pos: vec3i) -> u32 {
 fn find_existing(pos: vec3i) -> u32 {
     let hashable_pos = get_hashable_pos(pos);
     let key = hashable_pos | vec3u(KEY_SET);
-    let bucket = hash(hashable_pos);
+    let start = hash(hashable_pos);
     for (var probe = 0u; probe < probe_count(); probe++) {
-        let entry = probed_entry(bucket, probe);
+        let entry = probed_entry(start, probe);
         let x = atomicLoad(&entries[entry].key[0]);
         if x == KEY_UNSET {
             return NO_ENTRY;
@@ -572,7 +570,7 @@ fn remove_empty(@builtin(global_invocation_id) global_id: vec3u, @builtin(num_wo
 
 // One thread per entry listed in `emptied`, runs after `remove_empty`, so every tombstone is visible
 // Frees tombstones no stored key can be probed past, that is the ones followed only by tombstones
-// up to a free entry or for `probe_count() - 1` entries (no key is stored further from its bucket)
+// up to a free entry or for `probe_count() - 1` entries (no key is stored further from its hash)
 // Nothing is inserted and the only change is a tombstone getting free, so an entry seen as a tombstone
 // or free stays so, whatever order changes made by other threads are seen in,
 // and no stored key is ever left behind a free entry
