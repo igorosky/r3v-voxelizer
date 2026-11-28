@@ -21,6 +21,8 @@ use std::{
 
 use libtest_mimic::{Arguments, Failed, Trial};
 
+mod native;
+
 const C_SOURCES: [&str; 2] = ["tests/c/harness.c", "tests/c/voxelizer_tests.c"];
 const CPP_SOURCES: [&str; 1] = ["tests/cpp/voxelizer_tests.cpp"];
 
@@ -76,7 +78,7 @@ impl TestProgram {
             process::id(),
             consts::EXE_SUFFIX
         ));
-        let lib_dir = lib_dir();
+        let lib_dir = native::lib_dir();
         let cc = env::var(language.compiler_var)
             .unwrap_or_else(|_| language.default_compiler.to_owned());
         let mut command = Command::new(&cc);
@@ -107,11 +109,10 @@ impl TestProgram {
 
     /// A command running the test program against this build's cdylib.
     ///
-    /// `cargo test` puts `target/<profile>` before `target/<profile>/deps`
-    /// in the library path, and `target/<profile>/libr3v_voxelizer.so` is only
-    /// refreshed by `cargo build`. Without putting `deps` first the program
-    /// could load a stale copy (an rpath cannot help: the environment
-    /// variable takes precedence over it).
+    /// The library's directory goes first in the library path, so the
+    /// program loads this build's cdylib and not another copy from a path
+    /// cargo put there (an rpath cannot help: the environment variable takes
+    /// precedence over it).
     fn command(&self) -> Command {
         let mut paths = vec![self.lib_dir.clone()];
         if let Some(existing) = env::var_os(LIB_PATH_VAR) {
@@ -160,19 +161,6 @@ impl TestProgram {
             .into())
         }
     }
-}
-
-/// `target/<profile>/deps`: where rustc writes the cdylib for this test run.
-fn lib_dir() -> PathBuf {
-    let lib_name = format!("{}r3v_voxelizer{}", consts::DLL_PREFIX, consts::DLL_SUFFIX);
-    let exe = env::current_exe().expect("test binary path");
-    let dir = exe.parent().expect("test binary has a parent directory");
-    assert!(
-        dir.join(&lib_name).is_file(),
-        "{lib_name} not found next to {}; build with `--features c,multi_threaded`",
-        exe.display()
-    );
-    dir.to_path_buf()
 }
 
 fn main() {

@@ -20,8 +20,9 @@
 #define SEED 10u
 
 /* Hashmap size of the wgpu voxelizers the tests create: 8192 pages, as in
- * the wgpu unit tests (src/wgpu.rs). */
-#define WGPU_TEST_BUCKETS 4096u
+ * the wgpu unit tests (src/wgpu.rs), probed up to the default 128 entries. */
+#define WGPU_TEST_ENTRIES 8192u
+#define WGPU_TEST_MAX_PROBE 128u
 
 typedef enum ImplKind
 {

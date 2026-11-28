@@ -40,8 +40,8 @@ use std::{
 };
 
 use common::{
-    DEFAULT_BUCKETS, Frame, Impl, PARAMS, Scenario, cpus, fail, features, impl_names,
-    implementations, measure, number, workload,
+    DEFAULT_ENTRIES, DEFAULT_MAX_PROBE, Frame, Impl, PARAMS, Scenario, cpus, fail, features,
+    hashmap_max_probe, impl_names, implementations, measure, number, workload,
 };
 use r3v_voxelizer::VoxelizerParams;
 
@@ -60,7 +60,10 @@ baseline and with the previous run. Defaults in brackets.
   --min-reps N       measured rounds run whatever the budget [3]
   --threshold PCT    smallest change in percent reported as faster or slower,
                      noisier cases need more [5]
-  --buckets N        hashmap buckets of wgpu [131072]
+  --entries N        hashmap entries of wgpu, about 0.5 KiB of GPU memory each
+                     [262144]
+  --max-probe N      entries of wgpu tried per page before it is dropped,
+                     at most --entries [128, or --entries when smaller]
   --pin CPU|off      CPU st and wgpu run on, mt runs on every CPU [the last
                      performance core of a CPU with two kinds of cores, off
                      on other CPUs]
@@ -161,7 +164,8 @@ struct Options {
     min_reps: usize,
     /// Fraction, not percent
     threshold: f64,
-    buckets: u32,
+    entries: u32,
+    max_probe: u32,
     pin: Pin,
     save_baseline: bool,
     baseline: Option<PathBuf>,
@@ -193,12 +197,14 @@ impl Options {
             warmup: Duration::from_secs(5),
             min_reps: 3,
             threshold: 0.05,
-            buckets: DEFAULT_BUCKETS,
+            entries: DEFAULT_ENTRIES,
+            max_probe: DEFAULT_MAX_PROBE,
             pin: Pin::Auto,
             save_baseline: false,
             baseline: None,
             no_save: false,
         };
+        let mut max_probe = None;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = || {
@@ -224,7 +230,8 @@ impl Options {
                     }
                     options.threshold = percent / 100.0;
                 }
-                "--buckets" => options.buckets = number(&arg, &value()),
+                "--entries" => options.entries = number(&arg, &value()),
+                "--max-probe" => max_probe = Some(number(&arg, &value())),
                 "--pin" => {
                     options.pin = match value().as_str() {
                         "off" => Pin::Off,
@@ -246,9 +253,7 @@ impl Options {
         if options.min_reps == 0 || options.min_reps > MAX_REPS {
             fail(&format!("--min-reps must be between 1 and {MAX_REPS}"));
         }
-        if options.buckets == 0 {
-            fail("--buckets must be at least 1");
-        }
+        options.max_probe = hashmap_max_probe(options.entries, max_probe);
         options
     }
 }
@@ -643,7 +648,27 @@ impl Reference {
 
     /// Lines on settings that make the comparison doubtful.
     fn mismatches(&self, run: &Run) -> Vec<String> {
-        ["cpu", "impls", "pin", "profile", "adapter", "buckets"]
+        let mut lines = Vec::new();
+        // Runs from before the wgpu hashmap was sized in entries
+        if let (Some(buckets), None) = (self.run.meta("buckets"), run.meta("buckets")) {
+            lines.push(format!(
+                "warning: the {} ran with the old wgpu hashmap layout ({buckets} buckets of 2 \
+                 entries, other probe starts), this run with entries {} and max_probe {}",
+                self.name,
+                run.meta("entries").unwrap_or("-"),
+                run.meta("max_probe").unwrap_or("-")
+            ));
+        }
+        lines.extend(
+            [
+                "cpu",
+                "impls",
+                "pin",
+                "profile",
+                "adapter",
+                "entries",
+                "max_probe",
+            ]
             .into_iter()
             .filter_map(|key| {
                 let theirs = self.run.meta(key);
@@ -662,8 +687,9 @@ impl Reference {
                     }
                     text
                 })
-            })
-            .collect()
+            }),
+        );
+        lines
     }
 }
 
@@ -727,14 +753,15 @@ fn power_profile() -> String {
         .map_or_else(|_| "unknown".to_owned(), |p| p.trim().to_owned())
 }
 
-/// Adapter and buckets, when wgpu runs.
+/// Adapter and hashmap size, when wgpu runs.
 #[cfg_attr(not(feature = "wgpu"), allow(unused_variables))]
 fn wgpu_meta(options: &Options, impls: &[Impl]) -> Vec<(String, String)> {
     #[cfg(feature = "wgpu")]
     if impls.iter().any(|imp| imp.name == "wgpu") {
         return vec![
             ("adapter".to_owned(), common::adapter()),
-            ("buckets".to_owned(), options.buckets.to_string()),
+            ("entries".to_owned(), options.entries.to_string()),
+            ("max_probe".to_owned(), options.max_probe.to_string()),
         ];
     }
     Vec::new()
@@ -876,7 +903,8 @@ fn main() {
     let impls = implementations(
         options.impls.as_deref(),
         &[options.threads],
-        options.buckets,
+        options.entries,
+        options.max_probe,
     );
     if impls.is_empty() {
         println!(
@@ -1174,7 +1202,7 @@ fn report(
             let groups: Vec<_> = groups.iter().map(|(_, imps)| imps.join(", ")).collect();
             notes.push(format!(
                 "note: implementations return different voxels on {}: {} (a wgpu hashmap too \
-                 small drops voxels, see --buckets)",
+                 small drops voxels, see --entries and --max-probe)",
                 case.name,
                 groups.join(" vs ")
             ));

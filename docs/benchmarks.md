@@ -86,7 +86,8 @@ Tips for stable numbers:
 
 The check is built with the `bench-check` profile (`Cargo.toml`): release with
 `debug = "line-tables-only"`, so a profiler such as `perf` maps samples to
-source lines. The binary is `target/bench-check/deps/check-*`, apart from the
+source lines. The binary is `target/bench-check/build/r3v-voxelizer/<hash>/out/check-*`
+(`target/bench-check/deps/check-*` before Rust 1.100), apart from the
 other benches.
 
 ## Flamegraphs

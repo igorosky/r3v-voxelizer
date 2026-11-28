@@ -55,7 +55,24 @@ const NOISE: f32 = 2.0;
 const OBSTACLE_RATIO: f32 = 0.05;
 /// Half size, in voxels, of the wall patch every ray of `cone` ends on.
 const CONE_PATCH: f32 = 4.0;
-pub const DEFAULT_BUCKETS: u32 = 1 << 17;
+/// Hashmap entries of `wgpu`, as in the r3v-ros config
+pub const DEFAULT_ENTRIES: u32 = 1 << 18;
+/// Probe limit of `wgpu`
+pub const DEFAULT_MAX_PROBE: u32 = 128;
+
+/// `--max-probe` of a `wgpu` hashmap of `--entries`, by default
+/// [`DEFAULT_MAX_PROBE`] capped at `entries`. Exits with an error unless they
+/// can make a `wgpu` voxelizer.
+pub fn hashmap_max_probe(entries: u32, max_probe: Option<u32>) -> u32 {
+    if entries == 0 {
+        fail("--entries must be at least 1");
+    }
+    let max_probe = max_probe.unwrap_or(DEFAULT_MAX_PROBE.min(entries));
+    if max_probe == 0 || max_probe > entries {
+        fail("--max-probe must be between 1 and --entries");
+    }
+    max_probe
+}
 
 /// Tiny LCG (the one of the unit tests), so that workloads need no extra
 /// dependency and are the same on every run.
@@ -219,8 +236,10 @@ pub struct Impl {
     pub name: &'static str,
     /// Worker threads of `mt`
     pub threads: Option<usize>,
-    /// Hashmap buckets of `wgpu`
-    pub buckets: Option<u32>,
+    /// Hashmap entries of `wgpu`
+    pub entries: Option<u32>,
+    /// Probe limit of `wgpu`
+    pub max_probe: Option<u32>,
     /// `None` when the voxelizer cannot be created
     pub create: Box<dyn Fn(VoxelizerParams) -> Option<Box<dyn Voxelizer>>>,
 }
@@ -239,7 +258,8 @@ impl Impl {
 pub fn implementations(
     impls: Option<&[String]>,
     #[cfg_attr(not(feature = "multi_threaded"), allow(unused_variables))] threads: &[usize],
-    #[cfg_attr(not(feature = "wgpu"), allow(unused_variables))] buckets: u32,
+    #[cfg_attr(not(feature = "wgpu"), allow(unused_variables))] entries: u32,
+    #[cfg_attr(not(feature = "wgpu"), allow(unused_variables))] max_probe: u32,
 ) -> Vec<Impl> {
     let wanted = |name: &str| impls.is_none_or(|impls| impls.iter().any(|n| n == name));
     let mut list = Vec::new();
@@ -248,7 +268,8 @@ pub fn implementations(
         list.push(Impl {
             name: "st",
             threads: None,
-            buckets: None,
+            entries: None,
+            max_probe: None,
             create: Box::new(|params| -> Option<Box<dyn Voxelizer>> {
                 Some(Box::new(SingleThreaded::new(params)))
             }),
@@ -260,7 +281,8 @@ pub fn implementations(
             list.push(Impl {
                 name: "mt",
                 threads: Some(threads),
-                buckets: None,
+                entries: None,
+                max_probe: None,
                 create: Box::new(move |params| -> Option<Box<dyn Voxelizer>> {
                     let voxelizer = MultiThreaded::new(params, threads).ok()?;
                     Some(Box::new(voxelizer))
@@ -273,9 +295,11 @@ pub fn implementations(
         list.push(Impl {
             name: "wgpu",
             threads: None,
-            buckets: Some(buckets),
+            entries: Some(entries),
+            max_probe: Some(max_probe),
             create: Box::new(move |params| -> Option<Box<dyn Voxelizer>> {
-                let voxelizer = pollster::block_on(WgpuAccelerated::new(params, buckets))?;
+                let voxelizer =
+                    pollster::block_on(WgpuAccelerated::new(params, entries, max_probe))?;
                 Some(Box::new(voxelizer))
             }),
         });

@@ -23,8 +23,8 @@ CLASS_OF_FEATURE = {"single_threaded": "SingleThreaded", "multi_threaded": "Mult
                     "wgpu": "WgpuAccelerated"}
 
 # Hashmap size of the wgpu voxelizers the tests create: 8192 pages, as in the
-# wgpu unit tests (src/wgpu.rs).
-WGPU_TEST_BUCKETS = 4096
+# wgpu unit tests (src/wgpu.rs). max_probe is left at its default.
+WGPU_TEST_ENTRIES = 8192
 
 
 def enabled_features():
@@ -56,7 +56,7 @@ def multi_threaded(name, threads):
 
 
 SINGLE = Impl("single", "SingleThreaded")
-WGPU = Impl("wgpu", "WgpuAccelerated", ("bucket_count", WGPU_TEST_BUCKETS))
+WGPU = Impl("wgpu", "WgpuAccelerated", ("entry_count", WGPU_TEST_ENTRIES))
 IMPLS = ([SINGLE] if "single_threaded" in FEATURES else []) + (
     [multi_threaded("multi_1", 1), multi_threaded("multi_4", 4)]
     if "multi_threaded" in FEATURES else []) + ([WGPU] if "wgpu" in FEATURES else [])

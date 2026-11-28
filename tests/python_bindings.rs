@@ -1,6 +1,6 @@
 //! Runs the Python test suite in `tests/python` against the Python bindings.
 //!
-//! The cdylib that cargo built for this test run is copied, under the file
+//! The cdylib built for this test run (see `native::lib_path`) is copied, under the file
 //! name of the extension module, into a temporary directory and imported from
 //! there. Every Python test case runs in its own interpreter process, so a
 //! crash fails only that case.
@@ -9,7 +9,7 @@
 //! Vulkan device (a software one such as lavapipe works).
 
 use std::{
-    env::{self, consts},
+    env,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -18,6 +18,8 @@ use std::{
 };
 
 use libtest_mimic::{Arguments, Failed, Trial};
+
+mod native;
 
 /// Name of the cdylib and of the Python module it defines.
 const MODULE: &str = "r3v_voxelizer";
@@ -52,9 +54,9 @@ impl PythonTests {
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("python-{}", process::id()));
         fs::create_dir_all(&module_dir)
             .unwrap_or_else(|e| panic!("failed to create {}: {e}", module_dir.display()));
-        let lib = lib_path();
+        let lib = native::lib_path();
         let module = module_dir.join(format!("{MODULE}{MODULE_SUFFIX}"));
-        fs::copy(&lib, &module).unwrap_or_else(|e| {
+        fs::copy(lib, &module).unwrap_or_else(|e| {
             panic!(
                 "failed to copy {} to {}: {e}",
                 lib.display(),
@@ -127,23 +129,6 @@ impl PythonTests {
             .into())
         }
     }
-}
-
-/// `target/<profile>/deps/<lib>`: the cdylib rustc wrote for this test run.
-/// The copy in `target/<profile>` is only refreshed by `cargo build`.
-fn lib_path() -> PathBuf {
-    let lib_name = format!("{}{MODULE}{}", consts::DLL_PREFIX, consts::DLL_SUFFIX);
-    let exe = env::current_exe().expect("test binary path");
-    let lib = exe
-        .parent()
-        .expect("test binary has a parent directory")
-        .join(&lib_name);
-    assert!(
-        lib.is_file(),
-        "{lib_name} not found next to {}; build with `--features python`",
-        exe.display()
-    );
-    lib
 }
 
 /// The interpreter to run the tests with, found the way PyO3 finds the one

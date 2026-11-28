@@ -25,7 +25,7 @@ The library is `target/release/libr3v_voxelizer.so`, the headers are in
 |---|---|
 | `create_single_threaded_voxelizer(...)` | The usual parameters |
 | `create_multi_threaded_voxelizer(..., thread_count)` | |
-| `create_wgpu_voxelizer(..., bucket_count)` | NULL when it cannot be created, see below |
+| `create_wgpu_voxelizer(..., entry_count, max_probe)` | NULL when it cannot be created, see below |
 | `add_points(voxelizer, sensor, points, count)` | Returns a `VoxelsUpdate` (`data`, `len`) |
 | `get_all_points(voxelizer)` | Returns a `VoxelsUpdate` |
 | `get_all_points_compressed(voxelizer)` | Returns `VoxelGroups` |
@@ -42,14 +42,20 @@ it.
 ### GPU voxelizer
 
 The GPU voxelizer needs the `wgpu` feature. `create_wgpu_voxelizer` takes the
-usual arguments plus `bucket_count`, the size of its hashmap. Each bucket holds
-2 pages of 4x4x4 voxels and takes about 1 KiB of GPU memory;
-`wgpu_memory_size(bucket_count)` gives the exact size in bytes.
+usual arguments plus `entry_count` and `max_probe`. `entry_count` is the size
+of its hashmap. Each entry holds one page of 4x4x4 voxels and takes about
+0.5 KiB of GPU memory; `wgpu_memory_size(entry_count)` gives the exact size in
+bytes. A page is stored in the first free entry among the `max_probe` entries
+starting at its hash. When all of them are taken, the page is dropped and
+nothing reports it. 128 is the usual `max_probe` (the default in Python and
+JS). A larger one drops fewer pages in a nearly full hashmap, but a lookup of
+a missing page gets slower.
 
 It returns NULL when:
 
 - there is no GPU adapter that can run compute shaders,
-- `bucket_count` is 0,
+- `entry_count` is 0,
+- `max_probe` is 0 or larger than `entry_count`,
 - the hashmap does not fit the adapter's limits.
 
 Without the `wgpu` feature it always returns NULL.
@@ -78,9 +84,10 @@ voxelizer.set_multipliers(rv.Multipliers(2.0, 1, 3))
 refuses and `OverflowError` for a size outside `0..=255`.
 
 With `--features python,wgpu` the module also has `WgpuAccelerated`. Its
-constructor takes the usual arguments plus `bucket_count` (see
+constructor takes the usual arguments plus `entry_count` and an optional
+`max_probe` (by default 128, or `entry_count` when that is smaller, see
 [GPU voxelizer](#gpu-voxelizer)) and raises `RuntimeError` when no GPU
-voxelizer can be created. `WgpuAccelerated.memory_size(bucket_count)` gives
+voxelizer can be created. `WgpuAccelerated.memory_size(entry_count)` gives
 the GPU memory it takes.
 
 Type stubs for type checkers and IDEs are in `bindings/r3v_voxelizer.pyi`. Put
@@ -133,14 +140,16 @@ constructor:
 
 ```js
 const voxelizer = await rv.WgpuAccelerated.create(resolution, intensityMultiplier, hitMultiplier,
-    targetMultiplier, destroyThreshold, constructThreshold, maxValue, compress, bucketCount);
+    targetMultiplier, destroyThreshold, constructThreshold, maxValue, compress, entryCount);
 const update = await voxelizer.add_points(sensor, points);
 ```
 
 - `create` rejects when there is no WebGPU adapter that can run compute
-  shaders, `bucketCount` is 0 or the hashmap does not fit the adapter's limits
+  shaders, `entryCount` is 0, `maxProbe` is 0 or above `entryCount`, or the
+  hashmap does not fit the adapter's limits. `maxProbe` is an optional last
+  argument, by default 128 or `entryCount` when that is smaller
   (see [GPU voxelizer](#gpu-voxelizer)).
-- `WgpuAccelerated.memory_size(bucketCount)` gives the GPU memory it takes.
+- `WgpuAccelerated.memory_size(entryCount)` gives the GPU memory it takes.
 - `add_points`, `get_all_points`, `get_all_points_compressed`,
   `get_downsampled` and `get_all_downsampled` return Promises.
 - Await each call before starting the next one. A call made while another one

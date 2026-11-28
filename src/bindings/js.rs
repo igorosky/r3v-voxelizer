@@ -218,8 +218,9 @@ mod gpu {
     #[wasm_bindgen]
     impl WgpuAccelerated {
         /// Rejects when there is no WebGPU adapter capable of running compute
-        /// shaders, `bucket_count` is 0 or the hashmap does not fit the
-        /// adapter's limits.
+        /// shaders, `entryCount` is 0, `maxProbe` is 0 or above `entryCount`,
+        /// or the hashmap does not fit the adapter's limits. `maxProbe`
+        /// defaults to 128, or `entryCount` when it is smaller.
         #[expect(clippy::too_many_arguments)]
         pub async fn create(
             resolution: f32,
@@ -230,7 +231,8 @@ mod gpu {
             construct_threshold: u32,
             max_value: u32,
             compress: bool,
-            bucket_count: u32,
+            entry_count: u32,
+            max_probe: Option<u32>,
         ) -> Result<WgpuAccelerated, JsError> {
             crate::WgpuAccelerated::new(
                 crate::VoxelizerParams {
@@ -245,14 +247,16 @@ mod gpu {
                     max_value,
                     compress,
                 },
-                bucket_count,
+                entry_count,
+                max_probe.unwrap_or(crate::WgpuAccelerated::default_max_probe(entry_count)),
             )
             .await
             .map(|v| Self(Cell::new(Some(v))))
             .ok_or_else(|| {
                 JsError::new(
-                    "no WebGPU adapter capable of running compute shaders, bucket_count is 0 \
-                     or the hashmap does not fit the adapter's limits",
+                    "no WebGPU adapter capable of running compute shaders, entryCount is 0, \
+                     maxProbe is 0 or above entryCount, or the hashmap does not fit the \
+                     adapter's limits",
                 )
             })
         }
@@ -359,10 +363,10 @@ mod gpu {
             self.0.set(Some(voxelizer));
             Ok(())
         }
-        /// GPU memory taken by the hashmap of `bucket_count` buckets, in
+        /// GPU memory taken by the hashmap of `entryCount` entries, in
         /// bytes. Exact as a number, it stays below 2 ** 53.
-        pub fn memory_size(bucket_count: u32) -> f64 {
-            crate::WgpuAccelerated::memory_size(bucket_count) as f64
+        pub fn memory_size(entry_count: u32) -> f64 {
+            crate::WgpuAccelerated::memory_size(entry_count) as f64
         }
     }
 }

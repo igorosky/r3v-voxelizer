@@ -17,7 +17,7 @@ import process from "node:process";
 
 import {
     CLASS_OF_FEATURE, FEATURES, POINTS_IN_VOXEL_GROUP, SCENARIO_PARAMS, SEED, SINGLE,
-    UNSUPPORTED_CLASSES, WGPU, WGPU_TEST_BUCKETS, addPoint, alongX, block, blockBit, check,
+    UNSUPPORTED_CLASSES, WGPU, WGPU_TEST_ENTRIES, addPoint, alongX, block, blockBit, check,
     checkConstructed, checkCoords, checkRay, checkUpdate, compressed, coords, decodeGroups, dump,
     expandBlocks, expectNoVoxels, expectVoxels, fail, fmt, fromAbove, main, make, pf, pi, plain,
     replay, rv, same, scenario, seed, sensor, throwsError, typeName,
@@ -1102,20 +1102,36 @@ async function single_and_wgpu_agree() {
 
 async function wgpu_create_is_async() {
     const created = rv.WgpuAccelerated.create(1.0, 1.0, 1, 1, 0, 1, U32_MAX, false,
-        WGPU_TEST_BUCKETS);
+        WGPU_TEST_ENTRIES);
     check(created instanceof Promise, "WgpuAccelerated.create did not return a Promise");
     const v = await created;
     check(v instanceof rv.WgpuAccelerated, `created a ${v?.constructor?.name}`);
     await expectVoxels(addPoint(v, sensor(), pf(3.5, 0.5, 0.5, 1.0)), pi(3, 0, 0, 1));
 }
 
-async function wgpu_rejects_zero_buckets() {
+async function wgpu_rejects_zero_entries() {
     await throwsError(() => rv.WgpuAccelerated.create(1.0, 1.0, 1, 1, 0, 1, U32_MAX, false, 0),
-        "WgpuAccelerated.create with 0 buckets");
+        "WgpuAccelerated.create with 0 entries");
+}
+
+async function wgpu_rejects_bad_max_probe() {
+    for (const maxProbe of [0, 17]) {
+        await throwsError(
+            () => rv.WgpuAccelerated.create(1.0, 1.0, 1, 1, 0, 1, U32_MAX, false, 16, maxProbe),
+            `WgpuAccelerated.create with maxProbe ${maxProbe} of 16 entries`);
+    }
+    // Probing the whole table is fine
+    await rv.WgpuAccelerated.create(1.0, 1.0, 1, 1, 0, 1, U32_MAX, false, 16, 16);
+}
+
+async function wgpu_default_max_probe_fits_small_tables() {
+    // The default 128 is capped at entryCount
+    const v = await rv.WgpuAccelerated.create(1.0, 1.0, 1, 1, 0, 1, U32_MAX, false, 1);
+    await expectVoxels(addPoint(v, sensor(), pf(3.5, 0.5, 0.5, 1.0)), pi(3, 0, 0, 1));
 }
 
 function wgpu_memory_size_grows() {
-    const sizes = [1, 2, WGPU_TEST_BUCKETS].map((n) => rv.WgpuAccelerated.memory_size(n));
+    const sizes = [1, 2, WGPU_TEST_ENTRIES].map((n) => rv.WgpuAccelerated.memory_size(n));
     check(sizes.every(Number.isInteger), `memory_size returned ${fmt(sizes)}, not integers`);
     check(0 < sizes[0] && sizes[0] < sizes[1] && sizes[1] < sizes[2],
         `memory sizes ${fmt(sizes)} do not grow`);
@@ -1442,7 +1458,9 @@ const TEST_CASES = [
     perImpl(clear_removes_everything),
     once(single_and_wgpu_agree, "single_threaded", "wgpu"),
     once(wgpu_create_is_async, "wgpu"),
-    once(wgpu_rejects_zero_buckets, "wgpu"),
+    once(wgpu_rejects_zero_entries, "wgpu"),
+    once(wgpu_rejects_bad_max_probe, "wgpu"),
+    once(wgpu_default_max_probe_fits_small_tables, "wgpu"),
     once(wgpu_memory_size_grows, "wgpu"),
     once(wgpu_overlapping_add_points_rejects, "wgpu"),
     once(wgpu_multipliers_while_running_rejects, "wgpu"),

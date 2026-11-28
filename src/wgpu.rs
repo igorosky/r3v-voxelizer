@@ -13,13 +13,10 @@ type FxHashMap<K, V> = hashbrown::HashMap<K, V, rustc_hash::FxBuildHasher>;
 const WORKGROUP_SIZE: u32 = 256;
 const BITS_FOR_ENTRY_VOXEL_COUNT: u32 = 2;
 const ENTRY_VOXEL_COUNT: u64 = 1 << (3 * BITS_FOR_ENTRY_VOXEL_COUNT);
-const BUCKET_SIZE: u64 = 2;
 /// Set in every written key word
 const KEY_SET: u32 = 1 << 31;
 /// `Entry`: key[3], flags, occupancy[2]
 const ENTRY_BYTES: u64 = 6 * 4;
-/// Entries first probed for the keys hashed into a bucket
-const BUCKET_BYTES: u64 = BUCKET_SIZE * ENTRY_BYTES;
 /// `Voxel`: value + prev
 const VOXEL_BYTES: u64 = 2 * 4;
 /// `EntryList` header: len
@@ -76,11 +73,12 @@ impl Kernel {
 
 /// Voxelizer running on the GPU.
 ///
-/// Voxels live in a fixed size hashmap of `bucket_count` buckets, each one
-/// holding 2 pages of 4x4x4 voxels. A bucket takes about 1 KiB of GPU memory
-/// (see [`WgpuAccelerated::memory_size`]). Values of pages that do not fit
-/// anymore are dropped. Pages whose voxels all drop to 0 during a call are
-/// removed at its end, freeing their space.
+/// Voxels live in a fixed size hashmap of `entry_count` entries, each one
+/// holding a page of 4x4x4 voxels and taking about 0.5 KiB of GPU memory
+/// (see [`WgpuAccelerated::memory_size`]). A page goes into the first free
+/// entry among the `max_probe` ones starting at its hash. When all of them
+/// are taken its values are dropped. Pages whose voxels all drop to 0 during
+/// a call are removed at its end, freeing their space.
 ///
 /// Downsampling runs on the CPU, from the blocks `add_points` reads back:
 /// while it is on, a copy of the occupancy of every page holding a
@@ -104,7 +102,7 @@ pub struct WgpuAccelerated {
     emptied: wgpu::Buffer,
     // Used through `storage_bind_group`, read back by dumps, the tests and
     // debug reports
-    buckets: wgpu::Buffer,
+    entry_buffer: wgpu::Buffer,
     voxels: wgpu::Buffer,
     max_binding_size: u64,
     max_workgroups: u32,
@@ -191,7 +189,7 @@ impl Voxelizer for WgpuAccelerated {
     /// Queues the work, it does not wait for the GPU.
     fn clear(&mut self) {
         let mut encoder = self.encoder();
-        encoder.clear_buffer(&self.buckets, 0, None);
+        encoder.clear_buffer(&self.entry_buffer, 0, None);
         encoder.clear_buffer(&self.voxels, 0, None);
         self.queue.submit([encoder.finish()]);
         self.clear_downsampled();
@@ -464,7 +462,12 @@ impl WgpuAccelerated {
         let entry_words = (ENTRY_BYTES / 4) as usize;
         let voxel_words = (VOXEL_BYTES / 4) as usize;
         let entries = self
-            .read_words(self.encoder(), &self.buckets, 0, self.buckets.size() / 4)
+            .read_words(
+                self.encoder(),
+                &self.entry_buffer,
+                0,
+                self.entry_buffer.size() / 4,
+            )
             .await;
         // Shifting left restores the sign of the page coordinates and drops
         // KEY_SET
@@ -512,11 +515,19 @@ impl WgpuAccelerated {
         pages.into_iter().map(|(_, stored)| stored).collect()
     }
 
-    /// GPU memory taken by the hashmap of `bucket_count` buckets, in bytes.
-    pub fn memory_size(bucket_count: u32) -> u64 {
-        let entry_count = u64::from(bucket_count) * BUCKET_SIZE;
-        u64::from(bucket_count) * BUCKET_BYTES
-            + entry_count * ENTRY_VOXEL_COUNT * VOXEL_BYTES
+    /// Usual `max_probe`. Python and JS use it, capped at `entry_count`,
+    /// when none is given.
+    pub const DEFAULT_MAX_PROBE: u32 = 128;
+
+    /// [`WgpuAccelerated::DEFAULT_MAX_PROBE`] capped at `entry_count`.
+    pub fn default_max_probe(entry_count: u32) -> u32 {
+        Self::DEFAULT_MAX_PROBE.min(entry_count)
+    }
+
+    /// GPU memory taken by the hashmap of `entry_count` entries, in bytes.
+    pub fn memory_size(entry_count: u32) -> u64 {
+        let entry_count = u64::from(entry_count);
+        entry_count * (ENTRY_BYTES + ENTRY_VOXEL_COUNT * VOXEL_BYTES)
             + 2 * Self::entry_list_size(entry_count)
     }
 
@@ -526,15 +537,24 @@ impl WgpuAccelerated {
     }
 
     /// Returns `None` when there is no adapter capable of running compute
-    /// shaders, `bucket_count` is 0 or the hashmap does not fit the adapter's
-    /// limits.
-    pub async fn new(params: VoxelizerParams, bucket_count: u32) -> Option<Self> {
-        Self::with_debug(params, bucket_count, std::env::var_os(DEBUG_ENV).is_some()).await
+    /// shaders, `entry_count` is 0, `max_probe` is 0 or above `entry_count`,
+    /// or the hashmap does not fit the adapter's limits.
+    ///
+    /// `max_probe` is how many entries a page may be stored in, starting at
+    /// its hash, see [`WgpuAccelerated::DEFAULT_MAX_PROBE`].
+    pub async fn new(params: VoxelizerParams, entry_count: u32, max_probe: u32) -> Option<Self> {
+        let debug = std::env::var_os(DEBUG_ENV).is_some();
+        Self::with_debug(params, entry_count, max_probe, debug).await
     }
 
     /// [`WgpuAccelerated::new`] with the diagnostics on or off whatever the
     /// environment says.
-    async fn with_debug(params: VoxelizerParams, bucket_count: u32, debug: bool) -> Option<Self> {
+    async fn with_debug(
+        params: VoxelizerParams,
+        entry_count: u32,
+        max_probe: u32,
+        debug: bool,
+    ) -> Option<Self> {
         let VoxelizerParams {
             resolution,
             multipliers,
@@ -543,15 +563,14 @@ impl WgpuAccelerated {
             max_value,
             compress,
         } = params;
-        let entry_count = u64::from(bucket_count) * BUCKET_SIZE;
-        let voxel_count = entry_count * ENTRY_VOXEL_COUNT;
+        let voxel_count = u64::from(entry_count) * ENTRY_VOXEL_COUNT;
         // Voxels are indexed with u32 in the shader
-        if bucket_count == 0 || voxel_count > 1 << 32 {
+        if entry_count == 0 || voxel_count > 1 << 32 || max_probe == 0 || max_probe > entry_count {
             return None;
         }
-        let buckets_size = u64::from(bucket_count) * BUCKET_BYTES;
+        let entries_size = u64::from(entry_count) * ENTRY_BYTES;
         let voxels_size = voxel_count * VOXEL_BYTES;
-        let list_size = Self::entry_list_size(entry_count);
+        let list_size = Self::entry_list_size(u64::from(entry_count));
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = instance
@@ -570,7 +589,7 @@ impl WgpuAccelerated {
         let max_binding_size = adapter_limits
             .max_storage_buffer_binding_size
             .min(adapter_limits.max_buffer_size);
-        if buckets_size.max(voxels_size).max(list_size) > max_binding_size {
+        if entries_size.max(voxels_size).max(list_size) > max_binding_size {
             return None;
         }
         let has_uma = {
@@ -635,7 +654,10 @@ impl WgpuAccelerated {
             bind_group_layouts: &[Some(&io_layout), Some(&storage_layout)],
             immediate_size: 0,
         });
-        let constants = [("BUCKET_COUNT", f64::from(bucket_count))];
+        let constants = [
+            ("ENTRY_COUNT", f64::from(entry_count)),
+            ("MAX_PROBE", f64::from(max_probe)),
+        ];
         let pipelines = Kernel::ALL.map(|kernel| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(kernel.entry_point()),
@@ -672,7 +694,7 @@ impl WgpuAccelerated {
         let altered = buffer("altered", list_size, readable);
         let emptied = buffer("emptied", list_size, Usage::STORAGE | Usage::COPY_DST);
         // Zero initialized, which is an empty hashmap
-        let buckets = buffer("buckets", buckets_size, readable);
+        let entry_buffer = buffer("entries", entries_size, readable);
         let voxels = buffer("voxels", voxels_size, readable);
         let io_bind_group = Self::io_bind_group(
             &device, &io_layout, &params, &input, &altered, &output, &emptied,
@@ -683,7 +705,7 @@ impl WgpuAccelerated {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: buckets.as_entire_binding(),
+                    resource: entry_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -696,7 +718,7 @@ impl WgpuAccelerated {
             eprintln!(
                 "r3v-voxelizer wgpu: adapter {:?} ({:?}, {:?}), driver {:?} {:?}, uma {has_uma}, \
                  max_storage_buffer_binding_size {}, max_buffer_size {}, \
-                 buffers: buckets {buckets_size} B, voxels {voxels_size} B, lists {list_size} B",
+                 max_probe {max_probe}, buffers: entries {entries_size} B, voxels {voxels_size} B, lists {list_size} B",
                 adapter_info.name,
                 adapter_info.backend,
                 adapter_info.device_type,
@@ -722,7 +744,7 @@ impl WgpuAccelerated {
             altered,
             output,
             emptied,
-            buckets,
+            entry_buffer,
             voxels,
             resolution,
             multipliers,
@@ -1186,7 +1208,7 @@ impl WgpuAccelerated {
                 u64::from(shown),
             )
             .await;
-        let entry_count = self.buckets.size() / ENTRY_BYTES;
+        let entry_count = self.entry_buffer.size() / ENTRY_BYTES;
         // Shifting left restores the voxel coordinates and drops KEY_SET
         let origin = |key: u32| (key << BITS_FOR_ENTRY_VOXEL_COUNT) as i32;
         for id in ids {
@@ -1200,7 +1222,7 @@ impl WgpuAccelerated {
             let w = self
                 .read_words(
                     self.encoder(),
-                    &self.buckets,
+                    &self.entry_buffer,
                     u64::from(id) * ENTRY_BYTES,
                     ENTRY_BYTES / 4,
                 )
@@ -1265,9 +1287,9 @@ mod test {
     use std::collections::BTreeMap;
 
     use super::{
-        BITS_FOR_ENTRY_VOXEL_COUNT, BUCKET_BYTES, BUCKET_SIZE, ENTRY_BYTES, ENTRY_VOXEL_COUNT,
-        KEY_SET, Kernel, READBACK_CHUNK_ENTRIES, StoredPage, VOXEL_BYTES, WgpuAccelerated,
-        invalidate_cpu_cache, off_block_grid,
+        BITS_FOR_ENTRY_VOXEL_COUNT, ENTRY_BYTES, ENTRY_VOXEL_COUNT, KEY_SET, Kernel,
+        READBACK_CHUNK_ENTRIES, StoredPage, VOXEL_BYTES, WgpuAccelerated, invalidate_cpu_cache,
+        off_block_grid,
     };
     use crate::{
         ALL_POINTS_GROUP_EDGE_BITS, Multipliers, Voxelizer, VoxelizerParams,
@@ -1279,7 +1301,7 @@ mod test {
     };
 
     /// Hashmap size used by the shared suite: 8192 pages.
-    const TEST_BUCKETS: u32 = 1 << 12;
+    const TEST_ENTRIES: u32 = 1 << 13;
     const BITS_FOR_COMPRESSED_ZORDER: u32 = ALL_POINTS_GROUP_EDGE_BITS;
     const BITS_FOR_COMPRESSED_ZORDER_MASK: i32 = 2_i32.pow(BITS_FOR_COMPRESSED_ZORDER) - 1;
     // Must match the shader
@@ -1287,8 +1309,8 @@ mod test {
     const ENTRY_TOUCHED: u32 = 1;
     const ENTRY_MAYBE_EMPTY: u32 = 2;
 
-    fn with_buckets(params: VoxelizerParams, bucket_count: u32) -> WgpuAccelerated {
-        pollster::block_on(WgpuAccelerated::new(params, bucket_count))
+    fn with_entries(params: VoxelizerParams, entry_count: u32, max_probe: u32) -> WgpuAccelerated {
+        pollster::block_on(WgpuAccelerated::new(params, entry_count, max_probe))
             .expect("a GPU adapter with compute shaders is required")
     }
 
@@ -1300,9 +1322,9 @@ mod test {
         destroy_threshold: u32,
         construct_threshold: u32,
         compress: bool,
-        bucket_count: u32,
+        entry_count: u32,
     ) -> WgpuAccelerated {
-        with_buckets(
+        with_entries(
             VoxelizerParams {
                 resolution,
                 multipliers: Multipliers {
@@ -1315,7 +1337,8 @@ mod test {
                 max_value: u32::MAX,
                 compress,
             },
-            bucket_count,
+            entry_count,
+            WgpuAccelerated::default_max_probe(entry_count),
         )
     }
 
@@ -1337,7 +1360,7 @@ mod test {
 
         /// First key word of every hashmap entry, set ones included.
         fn key_heads(&self) -> Vec<u32> {
-            let entries = self.words_of(&self.buckets);
+            let entries = self.words_of(&self.entry_buffer);
             let entry_words = (ENTRY_BYTES / 4) as usize;
             entries
                 .chunks_exact(entry_words)
@@ -1352,7 +1375,7 @@ mod test {
         const BITS_FOR_COMPRESSED_ZORDER_MASK: i32 = BITS_FOR_COMPRESSED_ZORDER_MASK;
         const PAGE_SIZE: u32 = COMPRESSED_PAGE_LEN as u32;
         fn with_params(params: VoxelizerParams) -> Self {
-            with_buckets(params, TEST_BUCKETS)
+            with_entries(params, TEST_ENTRIES, WgpuAccelerated::DEFAULT_MAX_PROBE)
         }
         // Same z-order as the shader's `get_z_order`
         fn get_index(&self, point: &PointI) -> PagedIndex {
@@ -1440,21 +1463,21 @@ mod test {
     crate::test::downsampling_tests!(WgpuAccelerated);
 
     /// Mirror of the shader's `hash` for pages with non negative coordinates.
-    fn bucket_of(page: Coord, bucket_count: u32) -> u32 {
+    fn start_of(page: Coord, entry_count: u32) -> u32 {
         const P1: u32 = 73856093;
         const P2: u32 = 19349669;
         const P3: u32 = 83492791;
         ((page.0 as u32).wrapping_mul(P1)
             ^ (page.1 as u32).wrapping_mul(P2)
             ^ (page.2 as u32).wrapping_mul(P3))
-            % bucket_count
+            % entry_count
     }
 
     // ------------------------------------------------------------ constructor
 
     #[test]
     fn new_stores_parameters() {
-        let v = with_buckets(
+        let v = with_entries(
             VoxelizerParams {
                 resolution: 0.5,
                 multipliers: Multipliers {
@@ -1467,7 +1490,8 @@ mod test {
                 max_value: 6,
                 compress: false,
             },
-            16,
+            32,
+            32,
         );
         assert_eq!(v.resolution, 0.5);
         assert_eq!(
@@ -1482,20 +1506,42 @@ mod test {
         assert_eq!(v.construct_threshold, 5);
         assert_eq!(v.max_value, 6);
         assert!(!v.compress);
-        assert_eq!(v.buckets.size(), 16 * BUCKET_BYTES);
-        assert_eq!(
-            v.voxels.size(),
-            16 * BUCKET_SIZE * ENTRY_VOXEL_COUNT * VOXEL_BYTES
-        );
+        assert_eq!(v.entry_buffer.size(), 32 * ENTRY_BYTES);
+        assert_eq!(v.voxels.size(), 32 * ENTRY_VOXEL_COUNT * VOXEL_BYTES);
         assert!(v.pages().is_empty());
         assert_eq!(v.pending_results(), 0);
     }
 
     #[test]
-    fn new_rejects_invalid_bucket_count() {
-        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, 0)).is_none());
+    fn new_rejects_invalid_entry_count() {
+        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, 0, 1)).is_none());
         // Voxel indices would not fit u32
-        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, u32::MAX)).is_none());
+        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, u32::MAX, 128)).is_none());
+    }
+
+    #[test]
+    fn new_rejects_invalid_max_probe() {
+        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, 16, 0)).is_none());
+        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, 16, 17)).is_none());
+        // Probing the whole table is fine
+        assert!(pollster::block_on(WgpuAccelerated::new(PLAIN, 16, 16)).is_some());
+    }
+
+    #[test]
+    fn default_max_probe_fits_small_tables() {
+        assert_eq!(WgpuAccelerated::DEFAULT_MAX_PROBE, 128);
+        assert_eq!(WgpuAccelerated::default_max_probe(1), 1);
+        assert_eq!(WgpuAccelerated::default_max_probe(128), 128);
+        assert_eq!(WgpuAccelerated::default_max_probe(1 << 18), 128);
+    }
+
+    #[test]
+    fn memory_size_matches_buckets() {
+        // Default of 131072 buckets of 2 entries before buckets were dropped
+        assert_eq!(
+            WgpuAccelerated::memory_size(262144),
+            131072 * 48 + 262144 * 64 * 8 + 2 * (4 + 262144 * 4)
+        );
     }
 
     #[test]
@@ -1503,7 +1549,7 @@ mod test {
         let v = new(1.0, 1, 1, 0, 1, false, 100);
         assert_eq!(
             WgpuAccelerated::memory_size(100),
-            v.buckets.size() + v.voxels.size() + v.altered.size() + v.emptied.size()
+            v.entry_buffer.size() + v.voxels.size() + v.altered.size() + v.emptied.size()
         );
     }
 
@@ -1515,7 +1561,7 @@ mod test {
         // three voxels on the way: no update may get lost and the result
         // must hold the final values once.
         const N: u32 = 10_000;
-        let mut v = new(1.0, 1, 1, 0, 1, false, TEST_BUCKETS);
+        let mut v = new(1.0, 1, 1, 0, 1, false, TEST_ENTRIES);
         let hits = [(0, 0, 0), (1, 0, 0), (2, 0, 0)];
         seed(&mut v, &hits, 2 * N);
         let points = vec![pf(3.5, 0.5, 0.5, 1.0); N as usize];
@@ -1532,7 +1578,7 @@ mod test {
     fn concurrent_distinct_pages() {
         // Targets 8 apart on the faces of a cube: each in its own page, none
         // on the path of another ray from the origin, all inserted at once.
-        let mut v = new(1.0, 1, 1, 0, 1, false, TEST_BUCKETS);
+        let mut v = new(1.0, 1, 1, 0, 1, false, TEST_ENTRIES);
         let targets = cube_faces(40, 32, 8);
         let intensity = |n: usize| (1 + n % 7) as u32;
         let points: Vec<_> = targets
@@ -1563,11 +1609,11 @@ mod test {
 
     // ------------------------------------------------------------- hashmap
 
-    /// First `count` pages (k, 0, 0) hashed into the first bucket.
-    fn colliding_pages(count: usize, bucket_count: u32) -> Vec<Coord> {
+    /// First `count` pages (k, 0, 0) whose probing starts at the first entry.
+    fn colliding_pages(count: usize, entry_count: u32) -> Vec<Coord> {
         (0..)
             .map(|k| (k, 0, 0))
-            .filter(|&page| bucket_of(page, bucket_count) == 0)
+            .filter(|&page| start_of(page, entry_count) == 0)
             .take(count)
             .collect()
     }
@@ -1579,19 +1625,19 @@ mod test {
 
     #[test]
     fn hash_collisions_probe_following_entries() {
-        // 9 pages hashed into the first of 4 buckets: the first 8 take all 8
-        // entries, probing past the bucket, and the last one does not fit.
-        const BUCKETS: u32 = 4;
-        let entries = (u64::from(BUCKETS) * BUCKET_SIZE) as usize;
-        let pages = colliding_pages(entries + 1, BUCKETS);
-        let mut v = new(1.0, 1, 1, 0, 1, false, BUCKETS);
+        // 9 pages hashed to the first of 8 entries: the first 8 take all of
+        // them, probing past the first one, and the last one does not fit.
+        const ENTRIES: u32 = 8;
+        let entries = ENTRIES as usize;
+        let pages = colliding_pages(entries + 1, ENTRIES);
+        let mut v = new(1.0, 1, 1, 0, 1, false, ENTRIES);
         for &page in &pages[..entries] {
             let (x, y, z) = voxel_of(page);
             assert_eq!(from_above(&mut v, (x, y, z), 1.0), vec![pi(x, y, z, 1)]);
         }
         assert!(from_above(&mut v, voxel_of(pages[entries]), 1.0).is_empty());
         assert_eq!(v.pages().len(), entries);
-        // Every stored page is found again, also past its bucket
+        // Every stored page is found again, also past its hash slot
         for &page in &pages[..entries] {
             let (x, y, z) = voxel_of(page);
             assert_eq!(from_above(&mut v, (x, y, z), 1.0), vec![pi(x, y, z, 2)]);
@@ -1602,13 +1648,29 @@ mod test {
     }
 
     #[test]
+    fn max_probe_limits_insertion() {
+        // 3 pages hashed to the first of 16 entries: only as many as
+        // max_probe entries after it are stored.
+        const ENTRIES: u32 = 16;
+        let pages = colliding_pages(3, ENTRIES);
+        for (max_probe, stored) in [(2, 2), (16, 3)] {
+            let mut v = with_entries(PLAIN, ENTRIES, max_probe);
+            for &page in &pages {
+                let (x, y, z) = voxel_of(page);
+                v.set_voxel(x, y, z, 1);
+            }
+            assert_eq!(v.pages().len(), stored, "max_probe = {max_probe}");
+        }
+    }
+
+    #[test]
     fn concurrent_inserts_of_colliding_pages() {
         // Many threads insert the same new pages at once, all of them hashed
-        // into the same bucket: every page must end up in exactly one entry.
-        const BUCKETS: u32 = 8;
+        // to the same entry: every page must end up in exactly one entry.
+        const ENTRIES: u32 = 16;
         const PAGES: usize = 8;
         const PER_PAGE: u32 = 1000;
-        let targets: Vec<Coord> = colliding_pages(PAGES, BUCKETS)
+        let targets: Vec<Coord> = colliding_pages(PAGES, ENTRIES)
             .into_iter()
             .map(voxel_of)
             .collect();
@@ -1620,7 +1682,7 @@ mod test {
                     .map(|&(x, y, z)| pf(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5, 1.0))
             })
             .collect();
-        let mut v = new(1.0, 1, 1, 0, 1, false, BUCKETS);
+        let mut v = new(1.0, 1, 1, 0, 1, false, ENTRIES);
         let result = v.add_points(pf(0.5, 0.5, 0.5, 1.0), &points);
         let expected = sorted(
             targets
@@ -1638,7 +1700,7 @@ mod test {
     fn full_table_drops_without_hanging() {
         // Far more pages than entries, inserted concurrently: whatever got
         // stored must be consistent with what got reported.
-        let mut v = new(1.0, 1, 1, 0, 1, false, 8);
+        let mut v = new(1.0, 1, 1, 0, 1, false, 16);
         let targets = cube_faces(40, 32, 8);
         let points: Vec<_> = targets
             .iter()
@@ -1659,11 +1721,11 @@ mod test {
 
     #[test]
     fn tombstone_keeps_probe_chain() {
-        // Pages A, B and C hashed into the first bucket take entries 0, 1, 2.
-        const BUCKETS: u32 = 4;
-        let pages = colliding_pages(3, BUCKETS);
+        // Pages A, B and C hashed to the first entry take entries 0, 1, 2.
+        const ENTRIES: u32 = 8;
+        let pages = colliding_pages(3, ENTRIES);
         let [a, b, c] = [0, 1, 2].map(|n| voxel_of(pages[n]));
-        let mut v = new(1.0, 1, 1, 0, 1, false, BUCKETS);
+        let mut v = new(1.0, 1, 1, 0, 1, false, ENTRIES);
         for (x, y, z) in [a, b, c] {
             v.set_voxel(x, y, z, 1);
         }
@@ -1701,10 +1763,10 @@ mod test {
     fn full_table_reused_after_removal() {
         // Every entry taken, then emptied one by one by rays whose targets do
         // not fit: no entry is freed before the last one, which frees them all.
-        const BUCKETS: u32 = 4;
-        let entries = (u64::from(BUCKETS) * BUCKET_SIZE) as usize;
-        let pages = colliding_pages(2 * entries, BUCKETS);
-        let mut v = new(1.0, 1, 1, 0, 1, false, BUCKETS);
+        const ENTRIES: u32 = 8;
+        let entries = ENTRIES as usize;
+        let pages = colliding_pages(2 * entries, ENTRIES);
+        let mut v = new(1.0, 1, 1, 0, 1, false, ENTRIES);
         for &page in &pages[..entries] {
             let (x, y, z) = voxel_of(page);
             v.set_voxel(x, y, z, 1);
@@ -1734,15 +1796,7 @@ mod test {
     fn dump_spans_readback_chunks() {
         // Entries of two readback chunks, pages stored in both of them
         let chunk = READBACK_CHUNK_ENTRIES as usize;
-        let mut v = new(
-            1.0,
-            1,
-            1,
-            0,
-            1,
-            false,
-            (2 * READBACK_CHUNK_ENTRIES / BUCKET_SIZE) as u32,
-        );
+        let mut v = new(1.0, 1, 1, 0, 1, false, (2 * READBACK_CHUNK_ENTRIES) as u32);
         let targets = cube_faces(40, 32, 8);
         let intensity = |n: usize| (1 + n % 7) as u32;
         let points: Vec<_> = targets
@@ -1798,8 +1852,13 @@ mod test {
             max_value: u32::MAX,
             compress: true,
         };
-        let mut v = pollster::block_on(WgpuAccelerated::with_debug(params, TEST_BUCKETS, true))
-            .expect("a GPU adapter with compute shaders is required");
+        let mut v = pollster::block_on(WgpuAccelerated::with_debug(
+            params,
+            TEST_ENTRIES,
+            WgpuAccelerated::DEFAULT_MAX_PROBE,
+            true,
+        ))
+        .expect("a GPU adapter with compute shaders is required");
         let points: Vec<_> = cube_faces(40, 32, 8)
             .iter()
             .map(|&(x, y, z)| pf(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5, 1.0))
@@ -1837,7 +1896,7 @@ mod test {
     fn host_read_barrier_recorded_on_vulkan() {
         // Readbacks on the Jetson rely on it, so it must not quietly record
         // nothing
-        let v = new(1.0, 1, 1, 0, 1, false, TEST_BUCKETS);
+        let v = new(1.0, 1, 1, 0, 1, false, TEST_ENTRIES);
         let staging = v.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: 16,

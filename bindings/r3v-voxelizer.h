@@ -16,6 +16,12 @@
  */
 #define POINTS_IN_VOXEL_GROUP (1 << (3 * ALL_POINTS_GROUP_EDGE_BITS))
 
+/**
+ * Usual `max_probe`. Python and JS use it, capped at `entry_count`,
+ * when none is given.
+ */
+#define WgpuAccelerated_DEFAULT_MAX_PROBE 128
+
 typedef struct PointI {
   int32_t x;
   int32_t y;
@@ -98,8 +104,9 @@ void *create_multi_threaded_voxelizer(float _resolution,
 
 /**
  * Returns NULL when there is no GPU adapter capable of running compute
- * shaders, `bucket_count` is 0 or the hashmap does not fit the adapter's
- * limits.
+ * shaders, `entry_count` is 0, `max_probe` is 0 or above `entry_count`, or
+ * the hashmap does not fit the adapter's limits. `max_probe` is how many
+ * entries a page may be stored in, 128 is the usual choice.
  */
 void *create_wgpu_voxelizer(float _resolution,
                             float _intensity_multiplier,
@@ -109,13 +116,14 @@ void *create_wgpu_voxelizer(float _resolution,
                             uint32_t _construct_threshold,
                             uint32_t _max_value,
                             bool _compress,
-                            uint32_t _bucket_count);
+                            uint32_t _entry_count,
+                            uint32_t _max_probe);
 
 /**
- * GPU memory taken by the hashmap of a wgpu voxelizer with `bucket_count`
- * buckets, in bytes. 0 when built without wgpu.
+ * GPU memory taken by the hashmap of a wgpu voxelizer with `entry_count`
+ * entries, in bytes. 0 when built without wgpu.
  */
-uint64_t wgpu_memory_size(uint32_t _bucket_count);
+uint64_t wgpu_memory_size(uint32_t _entry_count);
 
 struct VoxelsUpdate add_points(void *voxelizer,
                                struct PointF sensor_pos,

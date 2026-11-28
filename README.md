@@ -81,7 +81,7 @@ fn main() {
 ```
 
 `MultiThreaded::new(params, thread_count)` returns a `Result`.
-`WgpuAccelerated::new(params, bucket_count)` is async and returns `None` when
+`WgpuAccelerated::new(params, entry_count, max_probe)` is async and returns `None` when
 there is no usable GPU (`pollster::block_on` works fine outside async code).
 
 ## Other languages
@@ -166,7 +166,7 @@ const update = voxelizer.add_points(
 voxelizer.free();
 
 // GPU version, everything is async there:
-const gpu = await rv.WgpuAccelerated.create(0.1, 1.0, 1, 2, 0, 2, 10, true, 4096);
+const gpu = await rv.WgpuAccelerated.create(0.1, 1.0, 1, 2, 0, 2, 10, true, 8192);
 const gpuUpdate = await gpu.add_points(new rv.PointF(0, 0, 0, 1), [{ x: 1, y: 0.5, z: 0.2, i: 1 }]);
 ```
 </details>

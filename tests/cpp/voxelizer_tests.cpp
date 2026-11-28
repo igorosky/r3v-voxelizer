@@ -63,8 +63,9 @@ const Impl IMPLS[] = {
 #endif
 };
 
-/* Hashmap size of the wgpu voxelizers, as in tests/c/harness.h. */
-constexpr uint32_t WGPU_TEST_BUCKETS = 4096;
+/* Hashmap size and probe limit of the wgpu voxelizers, as in tests/c/harness.h. */
+constexpr uint32_t WGPU_TEST_ENTRIES = 8192;
+constexpr uint32_t WGPU_TEST_MAX_PROBE = 128;
 
 constexpr rv::PointF SENSOR{0.5f, 0.5f, 0.5f, 1.0f};
 
@@ -84,7 +85,7 @@ class Voxelizer {
             break;
         case ImplKind::Wgpu:
             ptr_ = rv::create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, compress,
-                                             WGPU_TEST_BUCKETS);
+                                             WGPU_TEST_ENTRIES, WGPU_TEST_MAX_PROBE);
             break;
         }
         CHECK(ptr_ != nullptr);

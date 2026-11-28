@@ -3142,7 +3142,7 @@ fn single_and_wgpu_agree_downsampled() {
             let expected =
                 downsampled_scenario(SingleThreaded::new(params.clone()), size, threshold);
             assert!(expected.0.iter().all(|r| !r.is_empty()));
-            let v = pollster::block_on(WgpuAccelerated::new(params.clone(), 1 << 12))
+            let v = pollster::block_on(WgpuAccelerated::new(params.clone(), 1 << 13, 128))
                 .expect("a GPU adapter with compute shaders is required");
             assert_eq!(
                 downsampled_scenario(v, size, threshold),
@@ -3162,7 +3162,7 @@ fn single_and_wgpu_agree() {
             let expected = scenario_with(SingleThreaded::new(params.clone()), switch);
             assert!(expected.results.iter().all(|r| !r.is_empty()));
             let got = scenario_with(
-                pollster::block_on(WgpuAccelerated::new(params.clone(), 1 << 12))
+                pollster::block_on(WgpuAccelerated::new(params.clone(), 1 << 13, 128))
                     .expect("a GPU adapter with compute shaders is required"),
                 switch,
             );

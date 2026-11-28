@@ -169,7 +169,7 @@ void *make_full(const Impl *impl, float resolution, float intensity_multiplier,
         voxelizer = create_wgpu_voxelizer(resolution, intensity_multiplier, hit_multiplier,
                                           target_multiplier, destroy_threshold,
                                           construct_threshold, max_value, compress,
-                                          WGPU_TEST_BUCKETS);
+                                          WGPU_TEST_ENTRIES, WGPU_TEST_MAX_PROBE);
         break;
     }
     CHECK(voxelizer != NULL);
