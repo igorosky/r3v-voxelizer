@@ -15,7 +15,7 @@ from pathlib import Path
 import r3v_voxelizer as rv
 
 from harness import (
-    CLASS_OF_FEATURE, FEATURES, POINTS_IN_VOXEL_GROUP, SCENARIO_PARAMS, SEED, SINGLE, WGPU, WGPU_TEST_BUCKETS,
+    CLASS_OF_FEATURE, FEATURES, POINTS_IN_VOXEL_GROUP, SCENARIO_PARAMS, SEED, SINGLE, WGPU, WGPU_TEST_ENTRIES,
     add_point, along_x, block, block_bit, check, check_constructed, check_ray, check_update, compressed, coords,
     decode_groups, dump, expand_blocks, expect_no_voxels, expect_voxels, fail, from_above, main, make,
     multi_threaded, pf, pi, plain, raises, replay, scenario, seed, sensor,
@@ -1163,13 +1163,27 @@ def single_and_wgpu_agree():
         check(got == expected, f"compress = {compress}: differs")
 
 
-def wgpu_rejects_zero_buckets():
+def wgpu_rejects_zero_entries():
     with raises(RuntimeError):
         rv.WgpuAccelerated(1.0, 1.0, 1, 1, 0, 1, U32_MAX, False, 0)
 
 
+def wgpu_rejects_bad_max_probe():
+    for max_probe in (0, 17):
+        with raises(RuntimeError):
+            rv.WgpuAccelerated(1.0, 1.0, 1, 1, 0, 1, U32_MAX, False, 16, max_probe)
+    # Probing the whole table is fine, also by keyword
+    rv.WgpuAccelerated(1.0, 1.0, 1, 1, 0, 1, U32_MAX, False, 16, max_probe=16)
+
+
+def wgpu_default_max_probe_fits_small_tables():
+    # The default 128 is capped at entry_count
+    v = rv.WgpuAccelerated(1.0, 1.0, 1, 1, 0, 1, U32_MAX, False, 1)
+    expect_voxels(v.add_points(sensor(), [pf(3.5, 0.5, 0.5, 1.0)]), pi(3, 0, 0, 1))
+
+
 def wgpu_memory_size_grows():
-    sizes = [rv.WgpuAccelerated.memory_size(n) for n in (1, 2, WGPU_TEST_BUCKETS)]
+    sizes = [rv.WgpuAccelerated.memory_size(n) for n in (1, 2, WGPU_TEST_ENTRIES)]
     check(all(type(size) is int for size in sizes), f"memory_size returned {sizes}, not ints")
     check(0 < sizes[0] < sizes[1] < sizes[2], f"memory sizes {sizes} do not grow")
 
@@ -1429,7 +1443,9 @@ TEST_CASES = [
     once(single_and_multi_agree, "single_threaded", "multi_threaded"),
     once(multi_thread_count_zero, "multi_threaded"),
     once(single_and_wgpu_agree, "single_threaded", "wgpu"),
-    once(wgpu_rejects_zero_buckets, "wgpu"),
+    once(wgpu_rejects_zero_entries, "wgpu"),
+    once(wgpu_rejects_bad_max_probe, "wgpu"),
+    once(wgpu_default_max_probe_fits_small_tables, "wgpu"),
     once(wgpu_memory_size_grows, "wgpu"),
     once(compress_helpers_self_check),
     once(dump_helpers_self_check),

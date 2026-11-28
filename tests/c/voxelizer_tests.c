@@ -1051,23 +1051,33 @@ static void single_and_wgpu_agree(const Impl *unused) {
     }
 }
 
-static void wgpu_zero_buckets_null(const Impl *unused) {
+static void wgpu_zero_entries_null(const Impl *unused) {
     (void)unused;
-    CHECK(create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, 0) == NULL);
+    CHECK(create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, 0, 1) == NULL);
+}
+
+static void wgpu_rejects_bad_max_probe(const Impl *unused) {
+    (void)unused;
+    CHECK(create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, 16, 0) == NULL);
+    CHECK(create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, 16, 17) == NULL);
+    /* Probing the whole table is fine */
+    void *v = create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, 16, 16);
+    CHECK(v != NULL);
+    drop_voxelizer(v);
 }
 
 static void wgpu_memory_size_grows(const Impl *unused) {
     (void)unused;
     CHECK(wgpu_memory_size(1) > 0);
     CHECK(wgpu_memory_size(2) > wgpu_memory_size(1));
-    CHECK(wgpu_memory_size(WGPU_TEST_BUCKETS) > wgpu_memory_size(2));
+    CHECK(wgpu_memory_size(WGPU_TEST_ENTRIES) > wgpu_memory_size(2));
 }
 #else
 static void wgpu_null_without_feature(const Impl *unused) {
     (void)unused;
-    CHECK(create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, WGPU_TEST_BUCKETS) ==
-          NULL);
-    CHECK(wgpu_memory_size(WGPU_TEST_BUCKETS) == 0);
+    CHECK(create_wgpu_voxelizer(1.0f, 1.0f, 1, 1, 0, 1, UINT32_MAX, false, WGPU_TEST_ENTRIES,
+                                WGPU_TEST_MAX_PROBE) == NULL);
+    CHECK(wgpu_memory_size(WGPU_TEST_ENTRIES) == 0);
 }
 #endif
 
@@ -1249,7 +1259,8 @@ const TestCase TEST_CASES[] = {
     GLOBAL(multi_thread_count_zero),
 #ifdef R3V_TEST_WGPU
     GLOBAL(single_and_wgpu_agree),
-    GLOBAL(wgpu_zero_buckets_null),
+    GLOBAL(wgpu_zero_entries_null),
+    GLOBAL(wgpu_rejects_bad_max_probe),
     GLOBAL(wgpu_memory_size_grows),
 #else
     GLOBAL(wgpu_null_without_feature),

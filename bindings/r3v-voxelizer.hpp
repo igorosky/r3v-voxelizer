@@ -15,6 +15,10 @@ constexpr static const uint32_t ALL_POINTS_GROUP_EDGE_BITS = 4;
 /// Count of words in a compressed voxel group, one per fine page
 constexpr static const uintptr_t POINTS_IN_VOXEL_GROUP = (1 << (3 * ALL_POINTS_GROUP_EDGE_BITS));
 
+/// `max_probe` used when none is given: 128, or `entry_count` when the
+/// hashmap is smaller.
+constexpr static const uint32_t WgpuAccelerated_DEFAULT_MAX_PROBE = 128;
+
 struct PointI {
   int32_t x;
   int32_t y;
@@ -88,8 +92,9 @@ void *create_multi_threaded_voxelizer(float _resolution,
                                       uintptr_t _thread_count);
 
 /// Returns NULL when there is no GPU adapter capable of running compute
-/// shaders, `bucket_count` is 0 or the hashmap does not fit the adapter's
-/// limits.
+/// shaders, `entry_count` is 0, `max_probe` is 0 or above `entry_count`, or
+/// the hashmap does not fit the adapter's limits. `max_probe` is how many
+/// entries a page may be stored in, 128 is the usual choice.
 void *create_wgpu_voxelizer(float _resolution,
                             float _intensity_multiplier,
                             uint32_t _hit_multiplier,
@@ -98,11 +103,12 @@ void *create_wgpu_voxelizer(float _resolution,
                             uint32_t _construct_threshold,
                             uint32_t _max_value,
                             bool _compress,
-                            uint32_t _bucket_count);
+                            uint32_t _entry_count,
+                            uint32_t _max_probe);
 
-/// GPU memory taken by the hashmap of a wgpu voxelizer with `bucket_count`
-/// buckets, in bytes. 0 when built without wgpu.
-uint64_t wgpu_memory_size(uint32_t _bucket_count);
+/// GPU memory taken by the hashmap of a wgpu voxelizer with `entry_count`
+/// entries, in bytes. 0 when built without wgpu.
+uint64_t wgpu_memory_size(uint32_t _entry_count);
 
 VoxelsUpdate add_points(void *voxelizer, PointF sensor_pos, const PointF *points, uintptr_t count);
 

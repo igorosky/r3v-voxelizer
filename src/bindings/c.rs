@@ -186,8 +186,9 @@ pub extern "C" fn create_multi_threaded_voxelizer(
 }
 
 /// Returns NULL when there is no GPU adapter capable of running compute
-/// shaders, `bucket_count` is 0 or the hashmap does not fit the adapter's
-/// limits.
+/// shaders, `entry_count` is 0, `max_probe` is 0 or above `entry_count`, or
+/// the hashmap does not fit the adapter's limits. `max_probe` is how many
+/// entries a page may be stored in, 128 is the usual choice.
 #[unsafe(no_mangle)]
 pub extern "C" fn create_wgpu_voxelizer(
     _resolution: f32,
@@ -198,7 +199,8 @@ pub extern "C" fn create_wgpu_voxelizer(
     _construct_threshold: u32,
     _max_value: u32,
     _compress: bool,
-    _bucket_count: u32,
+    _entry_count: u32,
+    _max_probe: u32,
 ) -> *mut c_void {
     #[cfg(not(feature = "wgpu"))]
     return core::ptr::null_mut();
@@ -216,7 +218,8 @@ pub extern "C" fn create_wgpu_voxelizer(
                     _max_value,
                     _compress,
                 ),
-                _bucket_count,
+                _entry_count,
+                _max_probe,
             )) {
                 Some(v) => v,
                 None => return core::ptr::null_mut(),
@@ -226,15 +229,15 @@ pub extern "C" fn create_wgpu_voxelizer(
     }
 }
 
-/// GPU memory taken by the hashmap of a wgpu voxelizer with `bucket_count`
-/// buckets, in bytes. 0 when built without wgpu.
+/// GPU memory taken by the hashmap of a wgpu voxelizer with `entry_count`
+/// entries, in bytes. 0 when built without wgpu.
 #[unsafe(no_mangle)]
-pub extern "C" fn wgpu_memory_size(_bucket_count: u32) -> u64 {
+pub extern "C" fn wgpu_memory_size(_entry_count: u32) -> u64 {
     #[cfg(not(feature = "wgpu"))]
     return 0;
     #[cfg(feature = "wgpu")]
     {
-        crate::WgpuAccelerated::memory_size(_bucket_count)
+        crate::WgpuAccelerated::memory_size(_entry_count)
     }
 }
 

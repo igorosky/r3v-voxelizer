@@ -39,7 +39,7 @@ export const CLASS_OF_FEATURE = { single_threaded: "SingleThreaded", wgpu: "Wgpu
 
 // Hashmap size of the wgpu voxelizers the tests create: 8192 pages, as in the
 // wgpu unit tests (src/wgpu.rs).
-export const WGPU_TEST_BUCKETS = 4096;
+export const WGPU_TEST_ENTRIES = 8192;
 
 // Voxelizer classes not supported in JS, the module must never have them.
 export const UNSUPPORTED_CLASSES = ["MultiThreaded"];
@@ -213,7 +213,7 @@ export async function make(impl, resolution, hitMultiplier, targetMultiplier, de
     const args = [resolution, intensityMultiplier, hitMultiplier, targetMultiplier,
         destroyThreshold, constructThreshold, maxValue, compress];
     if (impl.cls === "WgpuAccelerated") {
-        return await rv.WgpuAccelerated.create(...args, WGPU_TEST_BUCKETS);
+        return await rv.WgpuAccelerated.create(...args, WGPU_TEST_ENTRIES);
     }
     return new rv[impl.cls](...args);
 }

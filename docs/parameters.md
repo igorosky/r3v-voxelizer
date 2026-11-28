@@ -17,7 +17,7 @@ The implementations take one more argument at the end:
 |---|---|
 | `SingleThreaded` | none |
 | `MultiThreaded` | `thread_count` |
-| `WgpuAccelerated` | `bucket_count`, the size of its GPU hashmap (see [bindings](bindings.md#gpu-voxelizer)) |
+| `WgpuAccelerated` | `entry_count`, the size of its GPU hashmap, and `max_probe` (see [bindings](bindings.md#gpu-voxelizer)) |
 
 ## How a point changes voxels
 

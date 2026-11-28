@@ -81,7 +81,7 @@ fn main() {
 ```
 
 `MultiThreaded::new(params, thread_count)` returns a `Result`.
-`WgpuAccelerated::new(params, bucket_count)` is async and returns `None` when
+`WgpuAccelerated::new(params, entry_count, max_probe)` is async and returns `None` when
 there is no usable GPU (`pollster::block_on` works fine outside async code).
 
 ## Other languages

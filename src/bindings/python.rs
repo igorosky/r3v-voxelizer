@@ -334,7 +334,13 @@ mod r3v_voxelizer {
     #[cfg(feature = "wgpu")]
     #[pyo3::pymethods]
     impl WgpuAccelerated {
+        /// `max_probe` defaults to 128, or `entry_count` when it is smaller.
         #[new]
+        #[pyo3(signature = (
+            resolution, intensity_multiplier, hit_multiplier, target_multiplier,
+            destroy_threshold, construct_threshold, max_value, compress, entry_count,
+            max_probe = None,
+        ))]
         #[expect(clippy::too_many_arguments)]
         fn new(
             resolution: f32,
@@ -345,7 +351,8 @@ mod r3v_voxelizer {
             construct_threshold: u32,
             max_value: u32,
             compress: bool,
-            bucket_count: u32,
+            entry_count: u32,
+            max_probe: Option<u32>,
         ) -> pyo3::PyResult<Self> {
             match pollster::block_on(crate::WgpuAccelerated::new(
                 crate::VoxelizerParams {
@@ -360,12 +367,14 @@ mod r3v_voxelizer {
                     max_value,
                     compress,
                 },
-                bucket_count,
+                entry_count,
+                max_probe.unwrap_or(crate::WgpuAccelerated::default_max_probe(entry_count)),
             )) {
                 Some(v) => Ok(Self(v)),
                 None => Err(pyo3::exceptions::PyRuntimeError::new_err(
-                    "no GPU adapter capable of running compute shaders, bucket_count is 0 \
-                     or the hashmap does not fit the adapter's limits",
+                    "no GPU adapter capable of running compute shaders, entry_count is 0, \
+                     max_probe is 0 or above entry_count, or the hashmap does not fit the \
+                     adapter's limits",
                 )),
             }
         }
@@ -428,10 +437,10 @@ mod r3v_voxelizer {
         fn clear_downsampled(&mut self) {
             self.0.clear_downsampled();
         }
-        /// GPU memory taken by the hashmap of `bucket_count` buckets, in bytes.
+        /// GPU memory taken by the hashmap of `entry_count` entries, in bytes.
         #[staticmethod]
-        fn memory_size(bucket_count: u32) -> u64 {
-            crate::WgpuAccelerated::memory_size(bucket_count)
+        fn memory_size(entry_count: u32) -> u64 {
+            crate::WgpuAccelerated::memory_size(entry_count)
         }
     }
 }
