@@ -166,7 +166,7 @@ const update = voxelizer.add_points(
 voxelizer.free();
 
 // GPU version, everything is async there:
-const gpu = await rv.WgpuAccelerated.create(0.1, 1.0, 1, 2, 0, 2, 10, true, 4096);
+const gpu = await rv.WgpuAccelerated.create(0.1, 1.0, 1, 2, 0, 2, 10, true, 8192);
 const gpuUpdate = await gpu.add_points(new rv.PointF(0, 0, 0, 1), [{ x: 1, y: 0.5, z: 0.2, i: 1 }]);
 ```
 </details>

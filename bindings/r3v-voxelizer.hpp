@@ -15,8 +15,8 @@ constexpr static const uint32_t ALL_POINTS_GROUP_EDGE_BITS = 4;
 /// Count of words in a compressed voxel group, one per fine page
 constexpr static const uintptr_t POINTS_IN_VOXEL_GROUP = (1 << (3 * ALL_POINTS_GROUP_EDGE_BITS));
 
-/// `max_probe` used when none is given: 128, or `entry_count` when the
-/// hashmap is smaller.
+/// Usual `max_probe`. Python and JS use it, capped at `entry_count`,
+/// when none is given.
 constexpr static const uint32_t WgpuAccelerated_DEFAULT_MAX_PROBE = 128;
 
 struct PointI {

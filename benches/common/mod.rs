@@ -60,15 +60,18 @@ pub const DEFAULT_ENTRIES: u32 = 1 << 18;
 /// Probe limit of `wgpu`
 pub const DEFAULT_MAX_PROBE: u32 = 128;
 
-/// Exits with an error unless `--entries` and `--max-probe` can make a `wgpu`
-/// voxelizer.
-pub fn check_hashmap_options(entries: u32, max_probe: u32) {
+/// `--max-probe` of a `wgpu` hashmap of `--entries`, by default
+/// [`DEFAULT_MAX_PROBE`] capped at `entries`. Exits with an error unless they
+/// can make a `wgpu` voxelizer.
+pub fn hashmap_max_probe(entries: u32, max_probe: Option<u32>) -> u32 {
     if entries == 0 {
         fail("--entries must be at least 1");
     }
+    let max_probe = max_probe.unwrap_or(DEFAULT_MAX_PROBE.min(entries));
     if max_probe == 0 || max_probe > entries {
         fail("--max-probe must be between 1 and --entries");
     }
+    max_probe
 }
 
 /// Tiny LCG (the one of the unit tests), so that workloads need no extra

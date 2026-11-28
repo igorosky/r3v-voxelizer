@@ -40,8 +40,8 @@ use std::{
 };
 
 use common::{
-    DEFAULT_ENTRIES, DEFAULT_MAX_PROBE, Frame, Impl, PARAMS, Scenario, check_hashmap_options, cpus,
-    fail, features, impl_names, implementations, measure, number, workload,
+    DEFAULT_ENTRIES, DEFAULT_MAX_PROBE, Frame, Impl, PARAMS, Scenario, cpus, fail, features,
+    hashmap_max_probe, impl_names, implementations, measure, number, workload,
 };
 use r3v_voxelizer::VoxelizerParams;
 
@@ -63,7 +63,7 @@ baseline and with the previous run. Defaults in brackets.
   --entries N        hashmap entries of wgpu, about 0.5 KiB of GPU memory each
                      [262144]
   --max-probe N      entries of wgpu tried per page before it is dropped,
-                     at most --entries [128]
+                     at most --entries [128, or --entries when smaller]
   --pin CPU|off      CPU st and wgpu run on, mt runs on every CPU [the last
                      performance core of a CPU with two kinds of cores, off
                      on other CPUs]
@@ -204,6 +204,7 @@ impl Options {
             baseline: None,
             no_save: false,
         };
+        let mut max_probe = None;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = || {
@@ -230,7 +231,7 @@ impl Options {
                     options.threshold = percent / 100.0;
                 }
                 "--entries" => options.entries = number(&arg, &value()),
-                "--max-probe" => options.max_probe = number(&arg, &value()),
+                "--max-probe" => max_probe = Some(number(&arg, &value())),
                 "--pin" => {
                     options.pin = match value().as_str() {
                         "off" => Pin::Off,
@@ -252,7 +253,7 @@ impl Options {
         if options.min_reps == 0 || options.min_reps > MAX_REPS {
             fail(&format!("--min-reps must be between 1 and {MAX_REPS}"));
         }
-        check_hashmap_options(options.entries, options.max_probe);
+        options.max_probe = hashmap_max_probe(options.entries, max_probe);
         options
     }
 }
@@ -647,35 +648,48 @@ impl Reference {
 
     /// Lines on settings that make the comparison doubtful.
     fn mismatches(&self, run: &Run) -> Vec<String> {
-        [
-            "cpu",
-            "impls",
-            "pin",
-            "profile",
-            "adapter",
-            "entries",
-            "max_probe",
-        ]
-        .into_iter()
-        .filter_map(|key| {
-            let theirs = self.run.meta(key);
-            let ours = run.meta(key);
-            (theirs.is_some() && ours.is_some() && theirs != ours).then(|| {
-                let mut text = format!(
-                    "warning: the {} ran with {key} {}, this run with {}",
-                    self.name,
-                    theirs.unwrap(),
-                    ours.unwrap()
-                );
-                if key == "impls" {
-                    // Heat of the others changes the clocks one runs at
-                    text += ", an implementation runs at other clocks next to others, \
+        let mut lines = Vec::new();
+        // Runs from before the wgpu hashmap was sized in entries
+        if let (Some(buckets), None) = (self.run.meta("buckets"), run.meta("buckets")) {
+            lines.push(format!(
+                "warning: the {} ran with the old wgpu hashmap layout ({buckets} buckets of 2 \
+                 entries, other probe starts), this run with entries {} and max_probe {}",
+                self.name,
+                run.meta("entries").unwrap_or("-"),
+                run.meta("max_probe").unwrap_or("-")
+            ));
+        }
+        lines.extend(
+            [
+                "cpu",
+                "impls",
+                "pin",
+                "profile",
+                "adapter",
+                "entries",
+                "max_probe",
+            ]
+            .into_iter()
+            .filter_map(|key| {
+                let theirs = self.run.meta(key);
+                let ours = run.meta(key);
+                (theirs.is_some() && ours.is_some() && theirs != ours).then(|| {
+                    let mut text = format!(
+                        "warning: the {} ran with {key} {}, this run with {}",
+                        self.name,
+                        theirs.unwrap(),
+                        ours.unwrap()
+                    );
+                    if key == "impls" {
+                        // Heat of the others changes the clocks one runs at
+                        text += ", an implementation runs at other clocks next to others, \
                                  compare runs of the same --impls";
-                }
-                text
-            })
-        })
-        .collect()
+                    }
+                    text
+                })
+            }),
+        );
+        lines
     }
 }
 

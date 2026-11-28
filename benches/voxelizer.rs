@@ -35,9 +35,8 @@ use std::{
 #[cfg(feature = "wgpu")]
 use common::adapter;
 use common::{
-    DEFAULT_ENTRIES, DEFAULT_MAX_PROBE, Impl, MAX_INTENSITY, Measurement, PARAMS, Scenario,
-    check_hashmap_options, cpus, fail, impl_names, implementations, list, measure, number,
-    workload,
+    DEFAULT_ENTRIES, DEFAULT_MAX_PROBE, Impl, MAX_INTENSITY, Measurement, PARAMS, Scenario, cpus,
+    fail, hashmap_max_probe, impl_names, implementations, list, measure, number, workload,
 };
 #[cfg(feature = "wgpu")]
 use r3v_voxelizer::WgpuAccelerated;
@@ -62,7 +61,7 @@ Lists are comma separated, defaults in brackets.
   --entries N       hashmap entries of wgpu, about 0.5 KiB of GPU memory each
                     [262144]
   --max-probe N     entries of wgpu tried per page before it is dropped, at
-                    most --entries [128]
+                    most --entries [128, or --entries when smaller]
   --csv PATH        also write the results to PATH
   --quick           smaller sweep: --points 1000,10000 --ranges 16,64
                     --frames 5 (other options override it)
@@ -139,6 +138,7 @@ impl Options {
             max_probe: DEFAULT_MAX_PROBE,
             csv: None,
         };
+        let mut max_probe = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || {
@@ -173,7 +173,7 @@ impl Options {
                 "--frames" => options.frames = number(&arg, &value()),
                 "--warmup" => options.warmup = number(&arg, &value()),
                 "--entries" => options.entries = number(&arg, &value()),
-                "--max-probe" => options.max_probe = number(&arg, &value()),
+                "--max-probe" => max_probe = Some(number(&arg, &value())),
                 "--csv" => options.csv = Some(value().into()),
                 _ => fail(&format!("unknown option {arg}, see --help")),
             }
@@ -181,7 +181,7 @@ impl Options {
         if options.frames == 0 {
             fail("--frames must be at least 1");
         }
-        check_hashmap_options(options.entries, options.max_probe);
+        options.max_probe = hashmap_max_probe(options.entries, max_probe);
         options
     }
 }

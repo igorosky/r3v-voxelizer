@@ -17,8 +17,8 @@
 #define POINTS_IN_VOXEL_GROUP (1 << (3 * ALL_POINTS_GROUP_EDGE_BITS))
 
 /**
- * `max_probe` used when none is given: 128, or `entry_count` when the
- * hashmap is smaller.
+ * Usual `max_probe`. Python and JS use it, capped at `entry_count`,
+ * when none is given.
  */
 #define WgpuAccelerated_DEFAULT_MAX_PROBE 128
 

@@ -515,8 +515,8 @@ impl WgpuAccelerated {
         pages.into_iter().map(|(_, stored)| stored).collect()
     }
 
-    /// `max_probe` used when none is given: 128, or `entry_count` when the
-    /// hashmap is smaller.
+    /// Usual `max_probe`. Python and JS use it, capped at `entry_count`,
+    /// when none is given.
     pub const DEFAULT_MAX_PROBE: u32 = 128;
 
     /// [`WgpuAccelerated::DEFAULT_MAX_PROBE`] capped at `entry_count`.
