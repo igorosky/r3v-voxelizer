@@ -76,6 +76,10 @@ harness = false
 required-features = ["c", "multi_threaded", "single_threaded"]
 
 [[test]]
+name = "map_downsampler"
+required-features = ["single_threaded"]
+
+[[test]]
 name = "python_bindings"
 harness = false
 required-features = ["python"]
