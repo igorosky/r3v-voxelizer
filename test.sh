@@ -71,6 +71,9 @@ group_core() {
     cargo_test "single_threaded,multi_threaded,wgpu" --lib
     # Examples in the docs and in the README
     cargo_test "single_threaded,multi_threaded,wgpu" --doc
+    # MapDownsampler is built with single_threaded only, its suite is an
+    # integration test of the public API
+    cargo_test "single_threaded" --test map_downsampler
 }
 
 group_c() {
