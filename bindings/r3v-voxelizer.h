@@ -7,12 +7,13 @@
 #include <stdlib.h>
 
 /**
- * Count of bits that encode one coordinate in all points group
+ * Bits of one page coordinate inside a `CompressedVoxelGroup`, which is
+ * 16x16x16 pages of 4x4x4 voxels.
  */
 #define ALL_POINTS_GROUP_EDGE_BITS 4
 
 /**
- * Count of words in a compressed voxel group, one per fine page
+ * Words in a `CompressedVoxelGroup`, one per page of 4x4x4 voxels.
  */
 #define POINTS_IN_VOXEL_GROUP (1 << (3 * ALL_POINTS_GROUP_EDGE_BITS))
 
@@ -22,10 +23,25 @@
  */
 #define WgpuAccelerated_DEFAULT_MAX_PROBE 128
 
+/**
+ * A voxel, or a 4x4x2 block of voxels in compress mode.
+ */
 typedef struct PointI {
+  /**
+   * X coordinate in voxels
+   */
   int32_t x;
+  /**
+   * Y coordinate in voxels
+   */
   int32_t y;
+  /**
+   * Z coordinate in voxels
+   */
   int32_t z;
+  /**
+   * Value of the voxel, or the occupancy mask of the block
+   */
   uint32_t i;
 } PointI;
 
@@ -34,10 +50,26 @@ typedef struct VoxelsUpdate {
   uintptr_t len;
 } VoxelsUpdate;
 
+/**
+ * A measured point or a position, with an intensity.
+ */
 typedef struct PointF {
+  /**
+   * X coordinate
+   */
   float x;
+  /**
+   * Y coordinate
+   */
   float y;
+  /**
+   * Z coordinate
+   */
   float z;
+  /**
+   * Intensity: how strongly the point changes the voxels on its ray.
+   * Negative counts as 0.
+   */
   float i;
 } PointF;
 

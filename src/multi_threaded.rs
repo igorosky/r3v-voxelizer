@@ -37,7 +37,7 @@ use crate::{
 const BITS_FOR_ZORDER: u32 = 2;
 const BITS_FOR_ZORDER_MASK: i32 = 2_i32.pow(BITS_FOR_ZORDER) - 1;
 const PAGE_SIZE: u32 = 4096;
-const BITS_FOR_COMPRESSED_ZORDER: u32 = PAGE_SIZE.highest_one().unwrap() / 3;
+const BITS_FOR_COMPRESSED_ZORDER: u32 = PAGE_SIZE.ilog2() / 3;
 const BITS_FOR_COMPRESSED_ZORDER_MASK: i32 = 2_i32.pow(BITS_FOR_COMPRESSED_ZORDER) - 1;
 /// Bits of the index of a voxel in its fine page
 const PAGE_BITS: u32 = 3 * BITS_FOR_ZORDER;
@@ -60,6 +60,9 @@ type PagedIndex = (ThreeDim, usize);
 static_assertions::const_assert!(BITS_FOR_COMPRESSED_ZORDER == ALL_POINTS_GROUP_EDGE_BITS);
 static_assertions::const_assert!(COMPRESSED_PAGE_LEN == POINTS_IN_VOXEL_GROUP);
 
+/// Voxelizer running on a rayon thread pool of its own.
+///
+/// It returns the same voxels as `SingleThreaded`, possibly in another order.
 #[derive(Debug)]
 pub struct MultiThreaded {
     shards: Vec<Shard>,
@@ -172,6 +175,12 @@ struct Update<'a> {
 }
 
 impl MultiThreaded {
+    /// An empty voxelizer with a pool of `thread_count` threads. 0 lets rayon
+    /// choose, usually one thread per CPU.
+    ///
+    /// # Errors
+    ///
+    /// When the threads can not be started.
     #[inline]
     pub fn new(params: VoxelizerParams, thread_count: usize) -> Result<Self, ThreadPoolBuildError> {
         let VoxelizerParams {
