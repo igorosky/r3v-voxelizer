@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://crates.io/crates/r3v-voxelizer"><img src="https://img.shields.io/crates/v/r3v-voxelizer.svg" alt="crates.io"></a>
+  <a href="https://docs.rs/r3v-voxelizer"><img src="https://img.shields.io/docsrs/r3v-voxelizer" alt="docs.rs"></a>
   <a href="https://github.com/igorosky/r3v-voxelizer/actions/workflows/ci.yml"><img src="https://github.com/igorosky/r3v-voxelizer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://igorosky.github.io/r3v-voxelizer/"><img src="https://github.com/igorosky/r3v-voxelizer/actions/workflows/coverage.yml/badge.svg" alt="Coverage"></a>
 </p>
@@ -47,12 +49,13 @@ update what is new.
 
 ## Quick start
 
-Add the crate (it is not on crates.io yet):
+Add the crate:
 
 ```toml
 [dependencies]
-r3v-voxelizer = { git = "https://github.com/igorosky/r3v-voxelizer" }
-# features = ["multi_threaded", "wgpu"] for the other implementations
+r3v-voxelizer = "0.1"
+# or with the other implementations:
+# r3v-voxelizer = { version = "0.1", features = ["multi_threaded", "wgpu"] }
 ```
 
 ```rust
@@ -197,16 +200,20 @@ is in [docs/parameters.md](docs/parameters.md).
 
 | Document | What is inside |
 |---|---|
+| [docs.rs/r3v-voxelizer](https://docs.rs/r3v-voxelizer) | Rust API reference |
 | [docs/parameters.md](docs/parameters.md) | Parameters, output formats, multipliers, map dumps, downsampling |
 | [docs/bindings.md](docs/bindings.md) | C, C++, Python and JavaScript details |
 | [docs/benchmarks.md](docs/benchmarks.md) | `bench.sh`, the quick check for optimization work, flamegraphs |
 
 ## Development
 
+The library needs Rust 1.90 or newer.
+
 ```bash
 ./test.sh                 # clippy (warnings are errors) and tests, every group
 ./test.sh core            # one group: core, c, python or js
 cargo fmt --all --check
+cargo doc --no-deps --open  # Rust API reference
 ./coverage.sh             # line coverage, lcov files in target/coverage
 ```
 
