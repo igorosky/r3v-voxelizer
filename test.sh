@@ -8,7 +8,7 @@
 #
 # CI runs one group per job (.github/workflows/ci.yml).
 #
-# Unit tests run once with every implementation enabled: the implementations
+# Unit and doc tests run once with every implementation enabled: the implementations
 # do not depend on any other feature, so running them again next to a binding
 # feature would only repeat the same tests. Binding suites run once per
 # feature set that changes what the bindings export.
@@ -69,6 +69,8 @@ group_core() {
         clippy "$features"
     done
     cargo_test "single_threaded,multi_threaded,wgpu" --lib
+    # Examples in the docs and in the README
+    cargo_test "single_threaded,multi_threaded,wgpu" --doc
 }
 
 group_c() {

@@ -2,7 +2,18 @@
 name = "r3v-voxelizer"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.90"
+description = "Turns point clouds into an occupancy voxel map by ray casting, on the CPU or GPU"
 license = "MIT"
+authors = ["Igor Zaworski"]
+repository = "https://github.com/igorosky/r3v-voxelizer"
+keywords = ["voxel", "point-cloud", "lidar", "occupancy-grid", "robotics"]
+categories = ["science::robotics", "algorithms", "wasm"]
+exclude = ["/.github", "/*.sh"]
+
+[package.metadata.docs.rs]
+features = ["single_threaded", "multi_threaded", "wgpu"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
 crate-type = ["rlib", "cdylib"]

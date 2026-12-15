@@ -1,5 +1,8 @@
+//! Points the voxelizers take and return.
+
 use std::ops::{Div, DivAssign, SubAssign};
 
+/// A measured point or a position, with an intensity.
 #[cfg_attr(feature = "js", wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(
     feature = "python",
@@ -8,13 +11,19 @@ use std::ops::{Div, DivAssign, SubAssign};
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq, PartialOrd)]
 pub struct PointF {
+    /// X coordinate
     pub x: f32,
+    /// Y coordinate
     pub y: f32,
+    /// Z coordinate
     pub z: f32,
+    /// Intensity: how strongly the point changes the voxels on its ray.
+    /// Negative counts as 0.
     pub i: f32,
 }
 
 impl PointF {
+    /// Distance from the origin, the intensity does not count.
     #[inline]
     pub fn len(&self) -> f32 {
         (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
@@ -51,6 +60,7 @@ impl DivAssign<f32> for PointF {
     }
 }
 
+/// A voxel, or a 4x4x2 block of voxels in compress mode.
 #[cfg_attr(feature = "js", wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(
     feature = "python",
@@ -59,9 +69,13 @@ impl DivAssign<f32> for PointF {
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PointI {
+    /// X coordinate in voxels
     pub x: i32,
+    /// Y coordinate in voxels
     pub y: i32,
+    /// Z coordinate in voxels
     pub z: i32,
+    /// Value of the voxel, or the occupancy mask of the block
     pub i: u32,
 }
 
@@ -196,4 +210,4 @@ mod zorder_mod {
     feature = "multi_threaded",
     feature = "wgpu"
 ))]
-pub use zorder_mod::ZOrder;
+pub(crate) use zorder_mod::ZOrder;

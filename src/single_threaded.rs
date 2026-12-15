@@ -10,7 +10,7 @@ use crate::{
 const BITS_FOR_ZORDER: u32 = 2;
 const BITS_FOR_ZORDER_MASK: i32 = 2_i32.pow(BITS_FOR_ZORDER) - 1;
 const PAGE_SIZE: u32 = 4096;
-const BITS_FOR_COMPRESSED_ZORDER: u32 = PAGE_SIZE.highest_one().unwrap() / 3;
+const BITS_FOR_COMPRESSED_ZORDER: u32 = PAGE_SIZE.ilog2() / 3;
 const BITS_FOR_COMPRESSED_ZORDER_MASK: i32 = 2_i32.pow(BITS_FOR_COMPRESSED_ZORDER) - 1;
 
 type HashMap<K, V> = hashbrown::HashMap<K, V, FxBuildHasher>;
@@ -20,6 +20,7 @@ type PagedIndex = (ThreeDim, usize);
 
 static_assertions::const_assert!(BITS_FOR_COMPRESSED_ZORDER == ALL_POINTS_GROUP_EDGE_BITS);
 
+/// Voxelizer running on the calling thread.
 #[derive(Debug, Clone)]
 pub struct SingleThreaded {
     voxels: HashMap<ThreeDim, [u32; 2_usize.pow(3 * BITS_FOR_ZORDER)]>,
@@ -39,6 +40,7 @@ pub struct SingleThreaded {
 }
 
 impl SingleThreaded {
+    /// An empty voxelizer.
     #[inline]
     pub fn new(params: VoxelizerParams) -> Self {
         let VoxelizerParams {
