@@ -158,6 +158,30 @@ the state got dropped reads the map back from the GPU.
 The JS `WgpuAccelerated` returns Promises from `get_downsampled` and
 `get_all_downsampled`.
 
+## Downsampling a given map
+
+`MapDownsampler` (Rust only, with `single_threaded`) does the same
+downsampling for a map you hold yourself, for example one recorded earlier,
+without a voxelizer casting rays. A coarser level of a recorded map is built by
+`MapDownsampler::new(size, threshold)`, which refuses the same `size` and
+`threshold` as `set_downsampling_params` (`InvalidSize`, `InvalidThreshold`;
+it has no `compress` to miss). The result is exactly the one
+`get_all_downsampled` gives for the same voxels.
+
+| Call | What it does |
+|---|---|
+| `replace_groups(&[CompressedVoxelGroup])` | Forgets the whole map and loads the given groups (voxel coordinates, the output of `get_all_points_compressed`). |
+| `apply_blocks(&[PointI])` | Applies a delta. Each block (the output of compress mode `add_points`) replaces the mask of its 4x4x2 voxels, `i = 0` clears them. |
+| `take_changes()` | Downsampled blocks changed since the previous call, like `get_downsampled`. After `replace_groups` it returns every present block. |
+| `all()` | Every present downsampled voxel grouped like `get_all_points_compressed`, like `get_all_downsampled`. |
+
+Results are in downsampled voxel coordinates. To build several levels (for
+example 0.08 m and 0.32 m from a 0.02 m map, sizes 4 and 16), use one
+`MapDownsampler` per level and give each the same blocks or groups. It keeps
+one 64 bit word per non empty 4x4x4 page of the map plus the downsampling
+state, which is built by the first `take_changes` (or `all`, without keeping
+it) after `replace_groups`.
+
 ## Clearing
 
 `clear()` removes every voxel, the voxelizer then works like a new one with

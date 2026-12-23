@@ -93,6 +93,8 @@ mod bindings;
 ))]
 mod downsampling;
 pub mod geometry;
+#[cfg(feature = "single_threaded")]
+mod map_downsampler;
 #[cfg(feature = "multi_threaded")]
 mod multi_threaded;
 #[cfg(feature = "single_threaded")]
@@ -102,6 +104,8 @@ mod test;
 #[cfg(feature = "wgpu")]
 mod wgpu;
 
+#[cfg(feature = "single_threaded")]
+pub use map_downsampler::MapDownsampler;
 #[cfg(feature = "multi_threaded")]
 pub use multi_threaded::MultiThreaded;
 #[cfg(feature = "single_threaded")]

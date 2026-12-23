@@ -42,6 +42,8 @@ update what is new.
 - Whole map dumps, as raw values or as 64x64x64 occupancy groups.
 - Optional downsampling: a coarser map (one voxel per 2^3 up to 128^3 voxels)
   reported in the same block format, at no cost while it is off.
+  `MapDownsampler` does the same for a recorded map you give it as blocks or
+  groups (Rust, no voxelizer needed).
 - Thresholds with hysteresis, a value cap and per call multipliers that can be
   changed at runtime.
 - Bindings for C, C++, Python and JavaScript (WebAssembly, with the GPU
